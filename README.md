@@ -271,7 +271,7 @@ ingress:
 
 节点 DaemonSet 读取宿主机 `/proc` 和挂载路径，直接采集 CPU、内存和磁盘，不依赖 metrics-server。使用者可在服务器监控页面维护挂载目录。
 
-告警支持 Pod/节点 CPU、内存、磁盘、Pod 重启和状态等指标。节点规则不关联命名空间；Pod 非 Running 会排除 Job 正常完成的 Succeeded/Completed Pod。持续告警按 `repeat_interval_minutes` 重复通知。
+告警支持 Pod/节点 CPU、内存、磁盘、Pod 重启和状态等指标。节点规则不关联命名空间；Pod 异常状态可识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，事件和通知会给出命名空间、Pod、节点、容器及异常原因，并排除 Job 正常完成的 Succeeded/Completed Pod。该指标阈值由系统固定，无需手工填写，只需设置异常持续时间。持续告警按 `repeat_interval_minutes` 重复通知。
 
 通知支持邮件、飞书、钉钉、企业微信和电话网关。邮件收件人、电话号码均可按界面提示使用逗号、分号或换行分隔。推荐配置顺序：人员 → 通知模板 → 通知渠道 → 规则模板 → 告警规则/订阅 → 测试发送。
 

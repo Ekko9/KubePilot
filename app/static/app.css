@@ -906,6 +906,28 @@ td .actions {
 }
 .list-item > div:first-child { min-width: 0; }
 .list-item > .actions { flex: 0 0 auto; }
+.alert-event-meta { font-weight: 600; }
+.alert-event-message {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-left: 3px solid #5a8f87;
+  border-radius: 0 6px 6px 0;
+  background: #f7faf9;
+  color: #475467;
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.pod-status-reason {
+  display: block;
+  max-width: 180px;
+  margin-top: 4px;
+  color: #b54708;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .empty-state {
   min-height: 120px;
   display: grid;

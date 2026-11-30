@@ -1,9 +1,11 @@
 import asyncio
+import re
 
 from app import alerting
-from app.alerting import AlertEngine, alert_target, compare, format_event_time, is_completed_job_pod, notification_due
+from app.alerting import AlertEngine, alert_message, alert_target, compare, format_event_time, is_completed_job_pod, notification_due
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,7 +18,7 @@ from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.db import Base
-from app.k8s import KubernetesService, parse_cpu, parse_memory
+from app.k8s import KubernetesService, parse_cpu, parse_memory, pod_health_details
 from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, manifest_diff_rows, notification_records, on_call_shifts, update_alert_subscription, update_incident, update_on_call_shift, validate_resource_read_access
 from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
 from app.notifications import apply_notification_template, render_channel_message, split_recipients
@@ -29,6 +31,20 @@ def test_cpu_quantities():
     assert parse_cpu("500m") == 0.5
     assert parse_cpu("100000000n") == 0.1
     assert parse_cpu("2") == 2
+
+
+def test_init_sql_covers_all_model_tables_and_columns():
+    sql = Path("sql/init.sql").read_text(encoding="utf-8")
+    for table in Base.metadata.sorted_tables:
+        match = re.search(
+            rf"CREATE TABLE IF NOT EXISTS `{re.escape(table.name)}` \((.*?)\n\) ENGINE=",
+            sql,
+            re.DOTALL,
+        )
+        assert match, f"sql/init.sql 缺少表 {table.name}"
+        sql_columns = set(re.findall(r"^\s+`([^`]+)`\s", match.group(1), re.MULTILINE))
+        missing = set(table.columns.keys()) - sql_columns
+        assert not missing, f"sql/init.sql 表 {table.name} 缺少字段: {sorted(missing)}"
 
 
 def test_login_template_does_not_duplicate_version_prefix():
@@ -508,6 +524,132 @@ def test_completed_job_pods_are_excluded_from_not_running_alerts():
     assert is_completed_job_pod({"owner_kind": "Job", "phase": "Running"}) is False
     assert is_completed_job_pod({"owner_kind": "Job", "phase": "Failed"}) is False
     assert is_completed_job_pod({"owner_kind": "Deployment", "phase": "Succeeded"}) is False
+
+
+def test_pod_health_details_explain_waiting_terminated_and_unready_containers():
+    waiting_pod = SimpleNamespace(status=SimpleNamespace(
+        phase="Running", reason=None, message=None, conditions=[],
+        init_container_statuses=[], ephemeral_container_statuses=[],
+        container_statuses=[SimpleNamespace(
+            name="api", ready=False, restart_count=3,
+            state=SimpleNamespace(
+                waiting=SimpleNamespace(reason="ImagePullBackOff", message="pull access denied"),
+                terminated=None,
+            ),
+        )],
+    ))
+    waiting = pod_health_details(waiting_pod)
+    assert waiting["abnormal"] is True
+    assert waiting["reason"] == "ImagePullBackOff"
+    assert waiting["container_issues"][0]["name"] == "api"
+    assert waiting["message"] == "pull access denied"
+
+    terminated_pod = SimpleNamespace(status=SimpleNamespace(
+        phase="Failed", reason=None, message=None, conditions=[],
+        init_container_statuses=[], ephemeral_container_statuses=[],
+        container_statuses=[SimpleNamespace(
+            name="worker", ready=False, restart_count=1,
+            state=SimpleNamespace(
+                waiting=None,
+                terminated=SimpleNamespace(reason="OOMKilled", message="memory limit", exit_code=137),
+            ),
+        )],
+    ))
+    terminated = pod_health_details(terminated_pod)
+    assert terminated["reason"] == "OOMKilled"
+    assert terminated["container_issues"][0]["exit_code"] == 137
+
+    unready_pod = SimpleNamespace(status=SimpleNamespace(
+        phase="Running", reason=None, message=None,
+        conditions=[SimpleNamespace(
+            type="Ready", status="False", reason="ContainersNotReady",
+            message="containers with unready status: [sidecar]",
+        )],
+        init_container_statuses=[], ephemeral_container_statuses=[],
+        container_statuses=[SimpleNamespace(
+            name="sidecar", ready=False, restart_count=0,
+            state=SimpleNamespace(waiting=None, terminated=None),
+        )],
+    ))
+    unready = pod_health_details(unready_pod)
+    assert unready["abnormal"] is True
+    assert unready["reason"] == "NotReady"
+    assert "ContainersNotReady" in unready["issues"]
+
+
+def test_pod_abnormal_alert_points_identify_the_pod_and_ignore_completed_jobs(monkeypatch):
+    pods = [
+        {
+            "namespace": "production", "name": "orders-7dbf9", "phase": "Running",
+            "owner_kind": "ReplicaSet", "node": "worker-01", "abnormal": True,
+            "reason": "CrashLoopBackOff", "message": "back-off restarting failed container",
+            "issues": ["api: CrashLoopBackOff"], "container_issues": [],
+            "cpu_percent": 1.0, "memory_percent": 2.0, "restarts": 4,
+        },
+        {
+            "namespace": "jobs", "name": "backup-1", "phase": "Succeeded",
+            "owner_kind": "Job", "node": "worker-02", "abnormal": True,
+            "reason": "Succeeded", "message": "", "issues": [], "container_issues": [],
+            "cpu_percent": 0.0, "memory_percent": 0.0, "restarts": 0,
+        },
+    ]
+    monkeypatch.setattr(alerting.k8s, "list_pods", lambda: pods)
+    monkeypatch.setattr(alerting.k8s, "list_nodes", lambda: [])
+
+    abnormal_points = [
+        point for point in AlertEngine().collect() if point["metric"] == "pod_not_running"
+    ]
+
+    assert len(abnormal_points) == 1
+    assert abnormal_points[0]["target"] == "orders-7dbf9"
+    assert abnormal_points[0]["details"]["reason"] == "CrashLoopBackOff"
+
+    rule = AlertRule(
+        name="Pod 异常状态", metric="pod_not_running", operator="==", threshold=1,
+    )
+    message = alert_message(rule, abnormal_points[0])
+    assert "资源名称: production/orders-7dbf9" in message
+    assert "所在节点: worker-01" in message
+    assert "异常原因: CrashLoopBackOff" in message
+    assert "back-off restarting failed container" in message
+
+
+def test_list_pods_does_not_mark_a_completed_job_as_abnormal():
+    pod = SimpleNamespace(
+        metadata=SimpleNamespace(
+            namespace="jobs", name="backup-1", creation_timestamp=None,
+            owner_references=[SimpleNamespace(controller=True, kind="Job")],
+        ),
+        spec=SimpleNamespace(
+            containers=[SimpleNamespace(
+                name="backup", resources=None,
+            )],
+            node_name="worker-01",
+        ),
+        status=SimpleNamespace(
+            phase="Succeeded", reason=None, message=None, pod_ip="10.0.0.8",
+            conditions=[], init_container_statuses=[], ephemeral_container_statuses=[],
+            container_statuses=[SimpleNamespace(
+                name="backup", ready=False, restart_count=0,
+                state=SimpleNamespace(
+                    waiting=None,
+                    terminated=SimpleNamespace(reason="Completed", message="", exit_code=0),
+                ),
+            )],
+        ),
+    )
+    service = KubernetesService()
+    service._loaded = True
+    service.core = Mock()
+    service.core.list_pod_for_all_namespaces.return_value.items = [pod]
+    service._metrics = lambda *_: {"items": []}
+
+    result = service.list_pods()[0]
+
+    assert result["phase"] == "Succeeded"
+    assert result["owner_kind"] == "Job"
+    assert result["abnormal"] is False
+    assert result["can_restart"] is False
 
 
 def test_node_alerts_are_cluster_scoped_and_times_are_displayed_in_local_timezone():

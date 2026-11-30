@@ -182,7 +182,8 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - `duration_seconds` 要求异常持续一段时间再触发，过滤瞬时波动。
 - `repeat_interval_minutes` 控制持续告警重复发送。
 - Pod/工作负载规则可关联 namespace；节点 CPU、内存、磁盘不显示无意义的 namespace。
-- Pod 非 Running 排除 Job 正常完成的 Succeeded/Completed Pod。
+- Pod 异常状态识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，阈值由系统固定为 1，界面无需填写。
+- Pod 异常事件和通知包含命名空间、Pod 名、节点、阶段、容器异常项、原因和详情；Job 正常完成的 Succeeded/Completed Pod 自动排除。
 - 可直接关联多个渠道，也可通过订阅关联人员和渠道。
 
 ### 告警事件
@@ -198,7 +199,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 
 ### 通知模板
 
-为邮件、飞书、钉钉、企业微信、电话网关分别创建模板。模板支持标题和正文，可使用 `{title}`、`{message}`、`{rule_name}`、`{severity}`、`{namespace}`、`{target}`、`{resource_kind}`、`{resource_name}`、`{value}`、`{operator}`、`{threshold}`、`{started_at}`、`{status}` 等变量。可套用内置模板后修改。列表保持摘要展示，点击“查看详情”后在独立弹窗中查看完整标题、正文、来源和创建信息。
+为邮件、飞书、钉钉、企业微信、电话网关分别创建模板。模板支持标题和正文，可使用 `{title}`、`{message}`、`{rule_name}`、`{severity}`、`{namespace}`、`{target}`、`{resource_kind}`、`{resource_name}`、`{value}`、`{operator}`、`{threshold}`、`{started_at}`、`{pod_phase}`、`{pod_node}`、`{pod_reason}`、`{pod_message}`、`{pod_issues}` 等变量。Pod 专用变量在非 Pod 告警中为空。可套用内置模板后修改。列表保持摘要展示，点击“查看详情”后在独立弹窗中查看完整标题、正文、来源和创建信息。
 
 ### 通知渠道
 

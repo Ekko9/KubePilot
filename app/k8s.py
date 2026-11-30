@@ -59,6 +59,97 @@ def parse_memory(value: str | None) -> float:
     return float(value)
 
 
+def pod_health_details(pod: Any) -> dict[str, Any]:
+    """Return the current Pod/container failure state in an API-friendly form."""
+    status = pod.status
+    phase = getattr(status, "phase", None) or "Unknown"
+    issues: list[str] = []
+    container_issues: list[dict[str, Any]] = []
+
+    def add_issue(value: str) -> None:
+        if value and value not in issues:
+            issues.append(value)
+
+    status_groups = (
+        ("container", getattr(status, "container_statuses", None) or []),
+        ("init", getattr(status, "init_container_statuses", None) or []),
+        ("ephemeral", getattr(status, "ephemeral_container_statuses", None) or []),
+    )
+    for container_type, statuses in status_groups:
+        for container_status in statuses:
+            state = getattr(container_status, "state", None)
+            waiting = getattr(state, "waiting", None) if state else None
+            terminated = getattr(state, "terminated", None) if state else None
+            reason = ""
+            message = ""
+            state_name = ""
+            exit_code = None
+            if waiting:
+                state_name = "waiting"
+                reason = getattr(waiting, "reason", None) or "Waiting"
+                message = getattr(waiting, "message", None) or ""
+            elif terminated:
+                state_name = "terminated"
+                reason = getattr(terminated, "reason", None) or "Terminated"
+                message = getattr(terminated, "message", None) or ""
+                exit_code = getattr(terminated, "exit_code", None)
+                if reason == "Completed" and (exit_code is None or exit_code == 0):
+                    continue
+            elif container_type == "container" and not getattr(container_status, "ready", False):
+                state_name = "not_ready"
+                reason = "NotReady"
+                message = "容器尚未通过就绪检查"
+            if not reason:
+                continue
+            name = getattr(container_status, "name", None) or "unknown"
+            container_issues.append({
+                "name": name,
+                "type": container_type,
+                "state": state_name,
+                "reason": reason,
+                "message": message,
+                "ready": bool(getattr(container_status, "ready", False)),
+                "restart_count": int(getattr(container_status, "restart_count", 0) or 0),
+                "exit_code": exit_code,
+            })
+            add_issue(f"{name}: {reason}")
+
+    condition_issues: list[dict[str, str]] = []
+    for condition in getattr(status, "conditions", None) or []:
+        if str(getattr(condition, "status", "")) != "False":
+            continue
+        condition_type = getattr(condition, "type", None) or "Unknown"
+        reason = getattr(condition, "reason", None) or condition_type
+        message = getattr(condition, "message", None) or ""
+        condition_issues.append({"type": condition_type, "reason": reason, "message": message})
+        add_issue(reason)
+
+    pod_reason = getattr(status, "reason", None) or ""
+    pod_message = getattr(status, "message", None) or ""
+    if pod_reason:
+        add_issue(pod_reason)
+    abnormal = phase != "Running" or bool(container_issues) or bool(condition_issues)
+    primary_reason = (
+        (container_issues[0]["reason"] if container_issues else "")
+        or pod_reason
+        or (condition_issues[0]["reason"] if condition_issues else "")
+        or (phase if phase != "Running" else "")
+    )
+    primary_message = (
+        (container_issues[0]["message"] if container_issues else "")
+        or pod_message
+        or (condition_issues[0]["message"] if condition_issues else "")
+    )
+    return {
+        "abnormal": abnormal,
+        "reason": primary_reason,
+        "message": primary_message,
+        "issues": issues,
+        "container_issues": container_issues,
+        "condition_issues": condition_issues,
+    }
+
+
 class KubernetesService:
     def __init__(self) -> None:
         self._loaded = False
@@ -403,13 +494,19 @@ class KubernetesService:
             controller = next((owner for owner in owner_references if getattr(owner, "controller", False)), None)
             owner_kind = controller.kind if controller else (owner_references[0].kind if owner_references else "")
             phase = pod.status.phase or "Unknown"
-            can_restart = bool(controller) and not (
-                controller.kind == "Job" and phase == "Succeeded"
-            )
+            health = pod_health_details(pod)
+            completed_job = owner_kind == "Job" and phase == "Succeeded"
+            can_restart = bool(controller) and not completed_job
             result.append({
                 "namespace": ns,
                 "name": name,
                 "phase": phase,
+                "abnormal": health["abnormal"] and not completed_job,
+                "reason": health["reason"],
+                "message": health["message"],
+                "issues": health["issues"],
+                "container_issues": health["container_issues"],
+                "condition_issues": health["condition_issues"],
                 "owner_kind": owner_kind,
                 "can_restart": can_restart,
                 "ready": f"{ready}/{total}",

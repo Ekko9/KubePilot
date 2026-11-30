@@ -937,6 +937,7 @@
           esc(x.name) +
           '</td><td>' +
           statusBadge(x.phase) +
+          (x.abnormal && x.reason ? '<small class="pod-status-reason" title="' + esc((x.issues || []).join('；')) + '">' + esc(x.reason) + '</small>' : '') +
           '</td><td>' +
           x.ready +
           '</td><td>' +
@@ -1600,13 +1601,11 @@
     return (
       '<div class="list-item"><div><strong>' +
       esc(x.title) +
-      '</strong><small>' +
-      esc(x.target) +
-      ' · ' +
-      esc(x.message).replace(/\n/g, ' · ') +
-      ' · ' +
-      esc(formatDate(x.started_at)) +
-      '</small></div><div class="actions">' +
+      '</strong><small class="alert-event-meta">' +
+      esc(x.target) + ' · ' + esc(formatDate(x.started_at)) +
+      '</small><div class="alert-event-message">' +
+      esc(x.message).replace(/\n/g, '<br>') +
+      '</div></div><div class="actions">' +
       severityBadge(x.severity) +
       incidentStatus(x.status) +
       (allowDelete ? '<button class="action-danger" onclick="kpDeleteAlertEvent(' + x.id + ')">删除</button>' : '') +
@@ -1621,7 +1620,7 @@
     node_memory_percent: '节点内存 %',
     node_disk_percent: '节点磁盘 %',
     pod_restarts: 'Pod 重启次数',
-    pod_not_running: 'Pod 非 Running',
+    pod_not_running: 'Pod 异常状态',
   };
   ['rule-form', 'rule-template-form'].forEach(function (formId) {
     var metricSelect = document.getElementById(formId).elements.metric;
@@ -1670,11 +1669,8 @@
               '<div class="list-item"><div><strong>' +
               esc(x.name) +
               '</strong><small>' +
-              esc(metricLabels[x.metric] || x.metric) +
-              ' ' +
-              esc(x.operator) +
-              ' ' +
-              x.threshold +
+              esc(metricLabels[x.metric] || x.metric) + ' ' +
+              (x.metric === 'pod_not_running' ? '检测异常状态' : esc(x.operator) + ' ' + x.threshold) +
               ' · ' +
               x.duration_seconds +
               '秒 · ' +
@@ -1822,8 +1818,8 @@
       threshold.disabled = true;
       operatorField.classList.add('hidden');
       thresholdField.classList.add('hidden');
-      durationLabel.textContent = '非 Running 持续秒数';
-      hint.textContent = '无需设置数值阈值；工作负载 Pod 连续处于非 Running 状态达到指定时间后告警，已成功完成的 Job Pod 自动忽略。';
+      durationLabel.textContent = '异常持续秒数';
+      hint.textContent = '无需设置数值阈值；检测非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪。事件会显示具体命名空间、Pod、节点、容器和异常原因；已成功完成的 Job Pod 自动忽略。';
     } else if (metric === 'node_cpu_percent' || metric === 'node_memory_percent' || metric === 'node_disk_percent') {
       ruleForm.elements.namespace.value = '_cluster';
       hint.textContent = metric === 'node_disk_percent'
@@ -1921,7 +1917,7 @@
             esc(severityLabels[item.severity] || item.severity) + '</span></div><p>' +
             esc(item.description || '通用告警模板') + '</p><div class="tags"><span class="tag">' +
             esc(metricLabels[item.metric] || item.metric) + '</span><span class="tag">' +
-            esc(item.operator) + ' ' + item.threshold + '</span><span class="tag">持续 ' +
+            (item.metric === 'pod_not_running' ? '检测异常状态' : esc(item.operator) + ' ' + item.threshold) + '</span><span class="tag">持续 ' +
             item.duration_seconds + ' 秒</span><span class="tag">' +
             (item.repeat_interval_minutes === 0 ? '仅通知一次' : '每 ' + item.repeat_interval_minutes + ' 分钟重复') +
             '</span></div></div><div class="actions rule-template-actions"><button class="action-success" onclick="kpApplyRuleTemplate(' +
@@ -1958,11 +1954,31 @@
     node_memory: { name: '节点内存高负载', description: '节点内存使用率持续过高', metric: 'node_memory_percent', threshold: 85, duration_seconds: 300, repeat_interval_minutes: 30, severity: 'warning', target_pattern: '*' },
     node_disk: { name: '节点磁盘高使用率', description: '节点挂载目录使用率持续过高', metric: 'node_disk_percent', threshold: 85, duration_seconds: 300, repeat_interval_minutes: 30, severity: 'warning', target_pattern: '*:/' },
     pod_restarts: { name: 'Pod 频繁重启', description: 'Pod 累计重启次数达到阈值', metric: 'pod_restarts', threshold: 3, duration_seconds: 60, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
-    pod_not_running: { name: 'Pod 非 Running', description: '持续处于非 Running 的工作负载 Pod；已成功完成的 Job Pod 自动忽略', metric: 'pod_not_running', threshold: 1, duration_seconds: 120, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
+    pod_not_running: { name: 'Pod 异常状态', description: '检测非 Running、容器等待/异常终止和 Running 但未就绪；已成功完成的 Job Pod 自动忽略', metric: 'pod_not_running', threshold: 1, duration_seconds: 120, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
   };
   var ruleTemplateForm = document.getElementById('rule-template-form');
   if (!Array.from(ruleTemplateForm.elements.preset.options).some(function (option) { return option.value === 'node_disk'; })) {
     ruleTemplateForm.elements.preset.add(new Option('节点磁盘高使用率', 'node_disk'));
+  }
+  function updateRuleTemplateMetricFields(resetValue) {
+    var metric = ruleTemplateForm.elements.metric.value;
+    var threshold = ruleTemplateForm.elements.threshold;
+    var thresholdField = document.getElementById('rule-template-threshold-field');
+    var durationLabel = document.getElementById('rule-template-duration-label');
+    thresholdField.classList.toggle('hidden', metric === 'pod_not_running');
+    threshold.disabled = metric === 'pod_not_running';
+    durationLabel.textContent = metric === 'pod_not_running' ? '异常持续秒数' : '持续秒数';
+    if (metric === 'pod_not_running') {
+      threshold.value = '1';
+    } else if (metric === 'pod_restarts') {
+      threshold.min = '1';
+      threshold.step = '1';
+      if (resetValue) threshold.value = '3';
+    } else {
+      threshold.min = '0';
+      threshold.step = '0.01';
+      if (resetValue) threshold.value = '80';
+    }
   }
   function applyRuleTemplatePreset() {
     var item = ruleTemplatePresets[ruleTemplateForm.elements.preset.value];
@@ -1970,12 +1986,13 @@
     Object.keys(item).forEach(function (key) { ruleTemplateForm.elements[key].value = item[key]; });
     document.getElementById('rule-template-preview').textContent =
       '指标：' + (metricLabels[item.metric] || item.metric) + '\n' +
-      '条件：' + (item.metric === 'pod_not_running' ? '非 Running' : (item.metric === 'pod_restarts' ? '>=' : '>') + ' ' + item.threshold) + '\n' +
+      '条件：' + (item.metric === 'pod_not_running' ? '检测 Pod 异常状态（系统固定阈值，无需填写）' : (item.metric === 'pod_restarts' ? '>=' : '>') + ' ' + item.threshold) + '\n' +
       '持续时间：' + item.duration_seconds + ' 秒\n' +
       '重复通知：' + (item.repeat_interval_minutes === 0 ? '仅通知一次' : '每 ' + item.repeat_interval_minutes + ' 分钟') + '\n' +
       '告警级别：' + (severityLabels[item.severity] || item.severity) + '\n' +
       '目标匹配：' + item.target_pattern +
-      (item.metric === 'pod_not_running' ? '\n说明：已成功完成的 Job Pod 自动忽略' : '');
+      (item.metric === 'pod_not_running' ? '\n范围：非 Running、等待/异常终止、镜像拉取失败、Running 但未就绪\n说明：已成功完成的 Job Pod 自动忽略' : '');
+    updateRuleTemplateMetricFields(false);
   }
   function prepareRuleTemplateModal() {
     ruleTemplateForm.reset();
@@ -1983,6 +2000,9 @@
     applyRuleTemplatePreset();
   }
   ruleTemplateForm.elements.preset.addEventListener('change', applyRuleTemplatePreset);
+  ruleTemplateForm.elements.metric.addEventListener('change', function () {
+    updateRuleTemplateMetricFields(true);
+  });
   window.kpDeleteRuleTemplate = async function (id) {
     if (!confirm('确认删除规则模板？')) return;
     try {

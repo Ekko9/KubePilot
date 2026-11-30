@@ -58,6 +58,29 @@ def format_event_time(value: datetime) -> str:
     return aware.astimezone(DISPLAY_ZONE).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def alert_message(rule: AlertRule, point: dict) -> str:
+    lines = [
+        f"资源类型: {point['kind']}",
+        f"资源名称: {alert_target(point)}",
+        f"指标: {rule.metric}",
+        f"当前值: {point['value']:.2f}",
+        f"触发条件: {rule.operator} {rule.threshold}",
+    ]
+    details = point.get("details") or {}
+    if point["kind"] == "Pod":
+        lines.extend([
+            f"Pod 阶段: {details.get('phase') or 'Unknown'}",
+            f"所在节点: {details.get('node') or '-'}",
+        ])
+        if details.get("reason"):
+            lines.append(f"异常原因: {details['reason']}")
+        if details.get("issues"):
+            lines.append(f"异常项: {', '.join(details['issues'])}")
+        if details.get("message"):
+            lines.append(f"异常详情: {str(details['message'])[:500]}")
+    return "\n".join(lines)
+
+
 class AlertEngine:
     def __init__(self) -> None:
         self.first_seen: dict[str, datetime] = {}
@@ -66,7 +89,18 @@ class AlertEngine:
     def collect(self) -> list[dict]:
         points = []
         for pod in k8s.list_pods():
-            base = {"namespace": pod["namespace"], "target": pod["name"], "kind": "Pod"}
+            details = {
+                "phase": pod["phase"],
+                "node": pod.get("node", ""),
+                "reason": pod.get("reason", ""),
+                "message": pod.get("message", ""),
+                "issues": pod.get("issues", []),
+                "container_issues": pod.get("container_issues", []),
+            }
+            base = {
+                "namespace": pod["namespace"], "target": pod["name"],
+                "kind": "Pod", "details": details,
+            }
             points.extend([
                 {**base, "metric": "pod_cpu_percent", "value": pod["cpu_percent"]},
                 {**base, "metric": "pod_memory_percent", "value": pod["memory_percent"]},
@@ -78,7 +112,7 @@ class AlertEngine:
                 points.append({
                     **base,
                     "metric": "pod_not_running",
-                    "value": 0.0 if pod["phase"] == "Running" else 1.0,
+                    "value": 1.0 if pod.get("abnormal", pod["phase"] != "Running") else 0.0,
                 })
         for node in k8s.list_nodes():
             base = {"namespace": "_cluster", "target": node["name"], "kind": "Node"}
@@ -127,11 +161,7 @@ class AlertEngine:
                         AlertEvent.status.in_(["firing", "acknowledged"]),
                     ))
                     title = f"[{SEVERITY_LABELS.get(rule.severity, rule.severity)}] {rule.name}"
-                    message = (
-                        f"资源类型: {point['kind']}\n资源名称: {point['target']}\n"
-                        f"指标: {rule.metric}\n当前值: {point['value']:.2f}\n"
-                        f"触发条件: {rule.operator} {rule.threshold}"
-                    )
+                    message = alert_message(rule, point)
                     should_notify = False
                     if not event:
                         event = AlertEvent(
@@ -170,6 +200,11 @@ class AlertEngine:
                                     "operator": rule.operator,
                                     "threshold": rule.threshold,
                                     "started_at": format_event_time(event.started_at),
+                                    "pod_phase": (point.get("details") or {}).get("phase", ""),
+                                    "pod_node": (point.get("details") or {}).get("node", ""),
+                                    "pod_reason": (point.get("details") or {}).get("reason", ""),
+                                    "pod_message": (point.get("details") or {}).get("message", ""),
+                                    "pod_issues": ", ".join((point.get("details") or {}).get("issues", [])),
                                 }
                                 pending_notifications.append((channel, title, message, event.id, config, variables))
             # Only events owned by an alert rule participate in automatic recovery.

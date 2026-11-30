@@ -3,6 +3,7 @@
 -- 本文件仅创建数据库结构，不包含数据库密码、平台管理员密码或其他密钥。
 -- 应用首次启动时会创建初始管理员及内置通知模板。
 -- 数据库只保存密码哈希；至少 8 位且包含大小写字母、数字和特殊字符的强度规则由应用统一校验。
+-- Pod 异常状态沿用 pod_not_running 指标标识，现有规则和模板无需数据库迁移。
 
 CREATE DATABASE IF NOT EXISTS `kubepilot_devops`
   CHARACTER SET utf8mb4
