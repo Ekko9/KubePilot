@@ -1275,7 +1275,6 @@ pre.template-message-preview {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.alert-detail-content,
 .notification-record-detail-content {
   min-height: 220px;
   max-height: 52vh;

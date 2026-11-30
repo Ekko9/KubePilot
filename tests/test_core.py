@@ -62,9 +62,10 @@ def test_alert_and_notification_detail_views_keep_long_content_bounded():
     stylesheet = Path("app/static/app.css").read_text(encoding="utf-8")
 
     assert 'id="dashboard-alerts-pagination"' in template
-    assert 'id="alert-detail-modal"' in template
+    assert 'id="alert-detail-modal"' not in template
     assert 'id="notification-record-detail-modal"' in template
     assert "pageRows('dashboard-alerts'" in javascript
+    assert "kpViewAlertEvent" not in javascript
     assert "item.message || '暂无发送内容'" in javascript
     assert "window.kpViewNotificationRecord" in javascript
     assert ".alert-event-preview" in stylesheet

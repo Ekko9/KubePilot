@@ -1611,7 +1611,6 @@
       '</small><div class="alert-event-message alert-event-preview">' +
       esc(x.message || '暂无异常详情').replace(/\n/g, '<br>') +
       '</div></div><div class="actions">' +
-      '<button class="action-info" onclick="kpViewAlertEvent(' + x.id + ')">查看详情</button>' +
       severityBadge(x.severity) +
       incidentStatus(x.status) +
       (allowDelete ? '<button class="action-danger" onclick="kpDeleteAlertEvent(' + x.id + ')">删除</button>' : '') +
@@ -1710,19 +1709,6 @@
     allAlertEvents = await api('/api/alerts?limit=1000');
     renderAlertEvents();
   }
-  window.kpViewAlertEvent = function (id) {
-    var item = allAlertEvents.concat(allDashboardAlerts).find(function (event) { return event.id === id; });
-    if (!item) return;
-    var alertStatusLabels = { firing: '告警中', acknowledged: '处理中', resolved: '已恢复' };
-    document.getElementById('alert-detail-title').textContent = item.title;
-    document.getElementById('alert-detail-meta').textContent = item.target + ' · ' + formatDate(item.started_at);
-    document.getElementById('alert-detail-overview').innerHTML =
-      '<div><span>告警状态</span><strong>' + esc(alertStatusLabels[item.status] || item.status) + '</strong></div>' +
-      '<div><span>告警级别</span><strong>' + esc(severityLabels[item.severity] || item.severity) + '</strong></div>' +
-      '<div><span>当前值</span><strong>' + esc(item.value == null ? '-' : item.value) + '</strong></div>';
-    document.getElementById('alert-detail-content').textContent = item.message || '暂无异常详情';
-    document.getElementById('alert-detail-modal').showModal();
-  };
   document.getElementById('alert-event-filter').addEventListener('change', function () {
     if (pagerStates.events) pagerStates.events.page = 1;
     renderAlertEvents();
