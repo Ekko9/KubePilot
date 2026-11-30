@@ -906,6 +906,9 @@ td .actions {
 }
 .list-item > div:first-child { min-width: 0; }
 .list-item > .actions { flex: 0 0 auto; }
+.alert-event-item { align-items: flex-start; }
+.alert-event-item > div:first-child { flex: 1 1 auto; }
+.alert-event-item > .actions { align-items: center; flex-wrap: wrap; }
 .alert-event-meta { font-weight: 600; }
 .alert-event-message {
   margin-top: 8px;
@@ -917,6 +920,11 @@ td .actions {
   font-size: 12px;
   line-height: 1.65;
   overflow-wrap: anywhere;
+}
+.alert-event-preview {
+  max-height: 138px;
+  overflow: auto;
+  scrollbar-width: thin;
 }
 .pod-status-reason {
   display: block;
@@ -1257,6 +1265,29 @@ pre.template-message-preview {
   padding: 0;
   accent-color: #0f766e;
   cursor: pointer;
+}
+.notification-error-preview {
+  max-width: 260px;
+  margin-top: 6px;
+  overflow: hidden;
+  color: #b42318;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.alert-detail-content,
+.notification-record-detail-content {
+  min-height: 220px;
+  max-height: 52vh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notification-record-error-content {
+  min-height: 72px;
+  max-height: 180px;
+  color: #b42318;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .incident-list { display: grid; gap: 10px; }
 .incident-item { padding: 17px 18px; border: 1px solid #e4e7ec; border-left: 4px solid #f59e0b; border-radius: 9px; background: #fff; }

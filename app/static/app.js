@@ -484,6 +484,13 @@
       toast(err.message, true);
     }
   }
+  var allDashboardAlerts = [];
+  function renderDashboardAlerts() {
+    var rows = pageRows('dashboard-alerts', allDashboardAlerts, renderDashboardAlerts, 10);
+    document.getElementById('dashboard-alerts').innerHTML = rows.length
+      ? rows.map(function (item) { return eventItem(item, false); }).join('')
+      : '<p class="muted">当前没有触发中的告警</p>';
+  }
   async function loadDashboard() {
     var data = await api('/api/overview');
     var cards = [
@@ -504,10 +511,8 @@
         );
       })
       .join('');
-    var alerts = await api('/api/alerts?status=firing&limit=10');
-    document.getElementById('dashboard-alerts').innerHTML = alerts.length
-      ? alerts.map(eventItem).join('')
-      : '<p class="muted">当前没有触发中的告警</p>';
+    allDashboardAlerts = await api('/api/alerts?status=firing&limit=1000');
+    renderDashboardAlerts();
   }
   var allDeployments = [];
   var deploymentNamespaceFilter = document.getElementById('deployment-namespace-filter');
@@ -1599,13 +1604,14 @@
   });
   function eventItem(x, allowDelete) {
     return (
-      '<div class="list-item"><div><strong>' +
+      '<div class="list-item alert-event-item"><div><strong>' +
       esc(x.title) +
       '</strong><small class="alert-event-meta">' +
       esc(x.target) + ' · ' + esc(formatDate(x.started_at)) +
-      '</small><div class="alert-event-message">' +
-      esc(x.message).replace(/\n/g, '<br>') +
+      '</small><div class="alert-event-message alert-event-preview">' +
+      esc(x.message || '暂无异常详情').replace(/\n/g, '<br>') +
       '</div></div><div class="actions">' +
+      '<button class="action-info" onclick="kpViewAlertEvent(' + x.id + ')">查看详情</button>' +
       severityBadge(x.severity) +
       incidentStatus(x.status) +
       (allowDelete ? '<button class="action-danger" onclick="kpDeleteAlertEvent(' + x.id + ')">删除</button>' : '') +
@@ -1704,6 +1710,19 @@
     allAlertEvents = await api('/api/alerts?limit=1000');
     renderAlertEvents();
   }
+  window.kpViewAlertEvent = function (id) {
+    var item = allAlertEvents.concat(allDashboardAlerts).find(function (event) { return event.id === id; });
+    if (!item) return;
+    var alertStatusLabels = { firing: '告警中', acknowledged: '处理中', resolved: '已恢复' };
+    document.getElementById('alert-detail-title').textContent = item.title;
+    document.getElementById('alert-detail-meta').textContent = item.target + ' · ' + formatDate(item.started_at);
+    document.getElementById('alert-detail-overview').innerHTML =
+      '<div><span>告警状态</span><strong>' + esc(alertStatusLabels[item.status] || item.status) + '</strong></div>' +
+      '<div><span>告警级别</span><strong>' + esc(severityLabels[item.severity] || item.severity) + '</strong></div>' +
+      '<div><span>当前值</span><strong>' + esc(item.value == null ? '-' : item.value) + '</strong></div>';
+    document.getElementById('alert-detail-content').textContent = item.message || '暂无异常详情';
+    document.getElementById('alert-detail-modal').showModal();
+  };
   document.getElementById('alert-event-filter').addEventListener('change', function () {
     if (pagerStates.events) pagerStates.events.page = 1;
     renderAlertEvents();
@@ -2525,8 +2544,9 @@
             (notificationRecordSelectedIds.has(item.id) ? 'checked' : '') + ' onchange="kpToggleNotificationRecord(' + item.id + ',this.checked)"></td>' : '') +
             '<td>' + esc(formatDate(item.created_at)) + '</td><td>' + esc(item.channel_name) +
             '</td><td>' + esc(channelTypeLabels[item.channel_type] || item.channel_type) + '</td><td>' +
-            esc(item.title) + '</td><td>' + result + '</td><td><div class="long-content compact-content">' + esc(item.error || '—') +
-            '</div></td>' + (currentIsAdmin ? '<td><button class="action-danger" onclick="kpDeleteNotificationRecord(' + item.id + ')">删除</button></td>' : '') + '</tr>';
+            esc(item.title) + '</td><td>' + result + '</td><td><button class="action-info" onclick="kpViewNotificationRecord(' + item.id + ')">查看详情</button>' +
+            (item.error ? '<div class="notification-error-preview">' + esc(item.error) + '</div>' : '') +
+            '</td>' + (currentIsAdmin ? '<td><button class="action-danger" onclick="kpDeleteNotificationRecord(' + item.id + ')">删除</button></td>' : '') + '</tr>';
         }).join('')
       : '<tr><td colspan="' + (currentIsAdmin ? '8' : '6') + '" class="muted">暂无通知记录</td></tr>';
     updateNotificationRecordSelection();
@@ -2535,6 +2555,21 @@
     if (checked) notificationRecordSelectedIds.add(id);
     else notificationRecordSelectedIds.delete(id);
     updateNotificationRecordSelection();
+  };
+  window.kpViewNotificationRecord = function (id) {
+    var item = allNotificationRecords.find(function (record) { return record.id === id; });
+    if (!item) return;
+    document.getElementById('notification-record-detail-title').textContent = item.title;
+    document.getElementById('notification-record-detail-meta').textContent = formatDate(item.created_at);
+    document.getElementById('notification-record-detail-overview').innerHTML =
+      '<div><span>通知对象</span><strong>' + esc(item.channel_name || '-') + '</strong></div>' +
+      '<div><span>渠道类型</span><strong>' + esc(channelTypeLabels[item.channel_type] || item.channel_type || '-') + '</strong></div>' +
+      '<div><span>发送结果</span><strong>' + (item.status === 'sent' ? '发送成功' : '发送失败') + '</strong></div>';
+    document.getElementById('notification-record-detail-message').textContent = item.message || '暂无发送内容';
+    var errorSection = document.getElementById('notification-record-detail-error-section');
+    errorSection.classList.toggle('hidden', !item.error);
+    document.getElementById('notification-record-detail-error').textContent = item.error || '';
+    document.getElementById('notification-record-detail-modal').showModal();
   };
   document.getElementById('notification-record-select-all').onchange = function (event) {
     currentNotificationRecordRows.forEach(function (item) {

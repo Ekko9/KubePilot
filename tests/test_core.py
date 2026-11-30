@@ -56,6 +56,21 @@ def test_login_template_does_not_duplicate_version_prefix():
     assert f"/static/app.css?v={STATIC_ASSET_VERSION}" in rendered
 
 
+def test_alert_and_notification_detail_views_keep_long_content_bounded():
+    template = Path("app/templates/index.html").read_text(encoding="utf-8")
+    javascript = Path("app/static/app.js").read_text(encoding="utf-8")
+    stylesheet = Path("app/static/app.css").read_text(encoding="utf-8")
+
+    assert 'id="dashboard-alerts-pagination"' in template
+    assert 'id="alert-detail-modal"' in template
+    assert 'id="notification-record-detail-modal"' in template
+    assert "pageRows('dashboard-alerts'" in javascript
+    assert "item.message || '暂无发送内容'" in javascript
+    assert "window.kpViewNotificationRecord" in javascript
+    assert ".alert-event-preview" in stylesheet
+    assert "max-height: 138px" in stylesheet
+
+
 def test_repository_defaults_do_not_expose_environment_addresses():
     paths = (
         "README.md",
