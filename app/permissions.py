@@ -21,7 +21,8 @@ MENU_GROUPS = (
         ("resources", "资源管理"),
     )},
     {"code": "image-build", "name": "镜像构建", "items": (
-        ("build-configs", "构建配置"), ("build-history", "执行历史"),
+        ("build-scripts", "构建脚本"), ("build-configs", "构建配置"),
+        ("build-history", "执行历史"),
     )},
     {"code": "release-management", "name": "发布管理", "items": (
         ("workloads", "更新发布"), ("release-history", "发布历史"),
@@ -56,7 +57,7 @@ ROLE_DEFAULT_PERMISSIONS = {
         "alert-events", "incidents", "notification-records", "on-call",
     ),
     "developer": (
-        "dashboard", "pods", "nodes", "resources", "build-configs",
+        "dashboard", "pods", "nodes", "resources", "build-scripts", "build-configs",
         "build-history", "workloads", "release-history", "alert-events",
         "incidents", "notification-records", "on-call",
     ),

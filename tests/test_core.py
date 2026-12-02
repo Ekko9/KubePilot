@@ -20,9 +20,9 @@ from sqlalchemy.orm import Session
 from app.db import Base
 from app.k8s import KubernetesService, parse_cpu, parse_memory, pod_health_details
 from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, manifest_diff_rows, notification_records, on_call_shifts, update_alert_subscription, update_incident, update_on_call_shift, validate_resource_read_access
-from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
+from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
 from app.notifications import apply_notification_template, render_channel_message, split_recipients
-from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
+from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
 from app.permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, effective_menu_permissions
 from app.security import get_current_user, hash_password, require_admin, verify_password
 
@@ -732,6 +732,22 @@ def test_build_steps_validate_repository_paths_and_limits():
         BuildConfigurationCreate(**base, build_steps=[{
             "name": "escape", "image": "node:20", "working_dir": "../outside",
             "command": "npm run build",
+        }])
+
+
+def test_build_script_requires_structured_steps():
+    script = BuildScriptCreate(name="Java 前后端编译", steps=[{
+        "name": "backend", "image": "gradle:8-jdk17", "working_dir": ".",
+        "command": "./gradlew :backend:bootJar", "env": {},
+    }])
+    assert script.name == "Java 前后端编译"
+    assert script.steps[0].name == "backend"
+    with pytest.raises(ValidationError):
+        BuildScriptCreate(name="empty", steps=[])
+    with pytest.raises(ValidationError):
+        BuildScriptCreate(name="invalid-step", steps=[{
+            "name": "后端编译", "image": "gradle:8-jdk17",
+            "command": "./gradlew :backend:bootJar",
         }])
 
 

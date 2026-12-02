@@ -75,11 +75,19 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 
 ## 4. 镜像构建
 
-镜像构建分为“构建配置”和“执行历史”。
+镜像构建分为“构建脚本”“构建配置”和“执行历史”。
+
+### 构建脚本
+
+构建脚本用于复用代码拉取后的编译流程。每个脚本可以按顺序添加多个结构化步骤，每步配置名称、编译镜像、仓库内工作目录、Shell 命令和环境变量。构建脚本被配置引用时不能删除，避免已有流水线失效。
+
+新建时可一键套用 Java 前后端、Node 前端、Gradle 后端和 Maven 后端样例。平台会生成可直接修改的步骤，并在字段旁说明镜像、路径、产物和环境变量的填写方式。
+
+脚本名称支持中文。步骤标识用于生成 Kubernetes init container 名称，需使用小写英文字母、数字和短横线，例如 `frontend`、`backend`。
 
 ### 构建配置
 
-可保存名称、说明、启用状态、Git URL/ref、顺序编译步骤、构建目录、Dockerfile、目标镜像、构建参数、超时、并发策略、历史保留数和认证信息。
+可保存名称、说明、启用状态、Git URL/ref、关联构建脚本、构建目录、Dockerfile、目标镜像、构建参数、超时、并发策略、历史保留数和认证信息。
 
 - HTTP/HTTPS Git 支持账号密码；SSH Git 支持 SSH Secret。
 - 界面填写的 Git/Harbor 凭据经平台加密后保存，运行时生成或更新平台管理 Secret。
@@ -87,7 +95,8 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - `Git ref` 可为分支、Tag 或可检出的提交引用。
 - `ARG` 是构建参数，不是容器运行时环境变量。
 - 目标镜像须含 Registry、项目、镜像名和 Tag。
-- 编译步骤在 Git 拉取后、Kaniko 构建前按数组顺序运行；每步可配置独立镜像、仓库内工作目录、Shell 命令和环境变量。
+- 构建脚本在 Git 拉取后、Kaniko 构建前按步骤顺序运行；生成文件保留在共享工作目录供 Kaniko 使用。
+- 每次执行会保存实际步骤快照，后续修改脚本不会改变已产生的执行历史；旧版配置的内嵌步骤仍兼容运行。
 - 前端和后端编译容器共享 `/workspace` 临时卷，前端 `dist`、后端 JAR 等产物会保留给后续 Kaniko 使用。
 
 前后端项目示例：
@@ -262,7 +271,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 ### 新应用上线
 
 1. 创建人员和必要凭据。
-2. 创建构建配置，验证 Git、路径、Dockerfile 和 Harbor。
+2. 创建构建脚本和构建配置，验证 Git、编译步骤、路径、Dockerfile 和 Harbor。
 3. 执行构建并确认日志和目标镜像。
 4. 用 Helm/GitOps/kubectl 创建首次业务资源。
 5. 在资源管理核对端口、探针、环境变量和资源限制。

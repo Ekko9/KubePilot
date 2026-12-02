@@ -28,10 +28,10 @@ from .alerting import alert_engine
 from .config import get_settings
 from .db import Base, SessionLocal, engine, ensure_mysql_database, ensure_schema_upgrades, get_db
 from .k8s import EDITABLE_RESOURCE_TYPES, k8s
-from .models import AlertEvent, AlertRule, AlertRuleTemplate, AlertSubscription, AuditLog, BuildConfiguration, DeploymentRecord, ImageBuild, IncidentActivity, NotificationChannel, NotificationRecord, NotificationTemplate, OnCallShift, ResourceRevision, User
+from .models import AlertEvent, AlertRule, AlertRuleTemplate, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationChannel, NotificationRecord, NotificationTemplate, OnCallShift, ResourceRevision, User
 from .notifications import apply_notification_template, dispatch, secret_box
 from .permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, ROLE_LABELS, effective_menu_permissions, normalize_role, permission_catalog
-from .schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildRunRequest, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, MenuPermissionUpdate, NotificationRecordBatchDelete, NotificationTemplateCreate, OnCallShiftCreate, ResourceRollbackRequest, ResourceSaveRequest, RollbackRequest, ScaleRequest, TokenResponse, UserCreate, UserUpdate
+from .schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildRunRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, MenuPermissionUpdate, NotificationRecordBatchDelete, NotificationTemplateCreate, OnCallShiftCreate, ResourceRollbackRequest, ResourceSaveRequest, RollbackRequest, ScaleRequest, TokenResponse, UserCreate, UserUpdate
 from .security import create_access_token, get_authenticated_user, get_current_user, hash_password, require_admin, require_any_menu, require_menu, verify_password
 
 
@@ -96,6 +96,7 @@ resources_access = require_menu("resources")
 workloads_access = require_menu("workloads")
 release_history_access = require_menu("release-history")
 build_configs_access = require_menu("build-configs")
+build_scripts_access = require_menu("build-scripts")
 build_history_access = require_menu("build-history")
 alerts_access = require_menu("alerts")
 alert_events_access = require_menu("alert-events")
@@ -107,7 +108,7 @@ notification_templates_access = require_menu("notification-templates")
 notification_records_access = require_menu("notification-records")
 on_call_access = require_menu("on-call")
 namespace_access = require_any_menu(
-    "pods", "resources", "workloads", "alerts", "build-configs", "build-history",
+    "pods", "resources", "workloads", "alerts", "build-scripts", "build-configs", "build-history",
 )
 
 
@@ -728,15 +729,84 @@ def build_detail(build_id: int, _: User = Depends(build_history_access), db: Ses
     return build
 
 
-def _build_config_payload(item: BuildConfiguration) -> dict:
+def _build_script_payload(item: BuildScript) -> dict:
+    return {key: getattr(item, key) for key in (
+        "id", "name", "description", "steps", "created_by", "created_at", "updated_at",
+    )}
+
+
+@app.get("/api/build-scripts")
+def build_scripts(_: User = Depends(build_scripts_access), db: Session = Depends(get_db)):
+    return [_build_script_payload(item) for item in db.scalars(select(BuildScript).order_by(desc(BuildScript.id))).all()]
+
+
+@app.post("/api/build-scripts")
+def create_build_script(payload: BuildScriptCreate, request: Request, user: User = Depends(build_scripts_access), db: Session = Depends(get_db)):
+    item = BuildScript(
+        name=payload.name, description=payload.description,
+        steps=[step.model_dump() for step in payload.steps], created_by=actor_name(user),
+    )
+    db.add(item)
+    try:
+        audit(db, request, user, "build_script.create", payload.name, {"steps": len(payload.steps)})
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="构建脚本名称已存在") from exc
+    db.refresh(item)
+    return _build_script_payload(item)
+
+
+@app.put("/api/build-scripts/{script_id}")
+def update_build_script(script_id: int, payload: BuildScriptCreate, request: Request, user: User = Depends(build_scripts_access), db: Session = Depends(get_db)):
+    item = db.get(BuildScript, script_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="构建脚本不存在")
+    item.name = payload.name
+    item.description = payload.description
+    item.steps = [step.model_dump() for step in payload.steps]
+    try:
+        audit(db, request, user, "build_script.update", item.name, {"steps": len(payload.steps)})
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="构建脚本名称已存在") from exc
+    db.refresh(item)
+    return _build_script_payload(item)
+
+
+@app.delete("/api/build-scripts/{script_id}")
+def delete_build_script(script_id: int, request: Request, user: User = Depends(build_scripts_access), db: Session = Depends(get_db)):
+    item = db.get(BuildScript, script_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="构建脚本不存在")
+    if db.scalar(select(BuildConfiguration.id).where(BuildConfiguration.build_script_id == script_id).limit(1)):
+        raise HTTPException(status_code=409, detail="该脚本仍被构建配置引用，请先解除关联")
+    audit(db, request, user, "build_script.delete", item.name)
+    db.delete(item)
+    db.commit()
+    return {"deleted": script_id}
+
+
+def _build_config_payload(item: BuildConfiguration, script_name: str = "") -> dict:
     payload = {key: getattr(item, key) for key in (
         "id", "name", "description", "enabled", "git_url", "git_ref", "context_dir", "dockerfile",
-        "destination", "namespace", "build_args", "build_steps", "timeout_seconds",
+        "destination", "namespace", "build_script_id", "build_args", "build_steps", "timeout_seconds",
         "allow_concurrent", "retention_count", "created_by", "created_at", "updated_at",
     )}
     payload["has_git_credentials"] = bool(item.git_auth_secret_name or item.git_secret_name)
     payload["has_registry_credentials"] = bool(item.registry_secret_name)
+    payload["build_script_name"] = script_name
     return payload
+
+
+def _get_build_script(db: Session, script_id: int | None) -> BuildScript | None:
+    if not script_id:
+        return None
+    item = db.get(BuildScript, script_id)
+    if not item:
+        raise HTTPException(status_code=400, detail="选择的构建脚本不存在")
+    return item
 
 
 def _apply_build_credentials(item: BuildConfiguration, payload: BuildConfigurationCreate) -> None:
@@ -774,11 +844,13 @@ def _build_config_values(payload: BuildConfigurationCreate) -> dict:
 
 @app.get("/api/build-configs")
 def build_configs(_: User = Depends(build_configs_access), db: Session = Depends(get_db)):
-    return [_build_config_payload(item) for item in db.scalars(select(BuildConfiguration).order_by(desc(BuildConfiguration.id))).all()]
+    scripts = {item.id: item.name for item in db.scalars(select(BuildScript)).all()}
+    return [_build_config_payload(item, scripts.get(item.build_script_id, "")) for item in db.scalars(select(BuildConfiguration).order_by(desc(BuildConfiguration.id))).all()]
 
 
 @app.post("/api/build-configs")
 def create_build_config(payload: BuildConfigurationCreate, request: Request, user: User = Depends(build_configs_access), db: Session = Depends(get_db)):
+    script = _get_build_script(db, payload.build_script_id)
     item = BuildConfiguration(**_build_config_values(payload), created_by=actor_name(user))
     db.add(item)
     try:
@@ -798,7 +870,7 @@ def create_build_config(payload: BuildConfigurationCreate, request: Request, use
                 logger.exception("failed to clean build credential secret")
         raise
     db.refresh(item)
-    return _build_config_payload(item)
+    return _build_config_payload(item, script.name if script else "")
 
 
 @app.put("/api/build-configs/{config_id}")
@@ -806,6 +878,7 @@ def update_build_config(config_id: int, payload: BuildConfigurationCreate, reque
     item = db.get(BuildConfiguration, config_id)
     if not item:
         raise HTTPException(status_code=404, detail="构建配置不存在")
+    script = _get_build_script(db, payload.build_script_id)
     old_namespace = item.namespace
     old_generated_secrets = set(k8s.build_secret_names(config_id)) & {
         item.git_auth_secret_name, item.registry_secret_name,
@@ -836,7 +909,7 @@ def update_build_config(config_id: int, payload: BuildConfigurationCreate, reque
             except Exception:
                 logger.exception("failed to remove old namespace build credential")
     db.refresh(item)
-    return _build_config_payload(item)
+    return _build_config_payload(item, script.name if script else "")
 
 
 @app.delete("/api/build-configs/{config_id}")
@@ -866,6 +939,8 @@ def run_build_config(config_id: int, payload: BuildRunRequest, request: Request,
         running = db.scalar(select(ImageBuild.id).where(ImageBuild.config_id == config_id, ImageBuild.status.in_(["pending", "running"])).limit(1))
         if running:
             raise HTTPException(status_code=409, detail="该构建配置已有任务运行中")
+    script = _get_build_script(db, item.build_script_id)
+    steps = script.steps if script else (item.build_steps or [])
     build_payload = BuildRequest(
         name=item.name,
         git_url=item.git_url,
@@ -878,7 +953,7 @@ def run_build_config(config_id: int, payload: BuildRunRequest, request: Request,
         git_auth_secret_name=item.git_auth_secret_name,
         registry_secret_name=item.registry_secret_name,
         build_args=payload.build_args if payload.build_args is not None else (item.build_args or {}),
-        build_steps=payload.build_steps if payload.build_steps is not None else (item.build_steps or []),
+        build_steps=steps,
         timeout_seconds=item.timeout_seconds,
     )
     build = _start_build(build_payload, request, user, db, config_id=config_id)

@@ -2192,3 +2192,46 @@ pre {
   .permission-tree-leaf code { display: none; }
   .resource-history-list { grid-template-columns: 1fr; }
 }
+#build-script-modal { width: min(1040px, calc(100vw - 32px)); max-height: calc(100vh - 28px); overflow: hidden; }
+.build-script-form { box-sizing: border-box; width: 100%; max-height: calc(100vh - 28px); overflow-x: hidden; overflow-y: auto; padding: 0 28px 24px; }
+.build-script-modal-header { position: sticky; z-index: 4; top: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin: 0 -28px; padding: 24px 28px 18px; border-bottom: 1px solid #e6ecf2; background: rgba(255,255,255,.97); }
+.build-script-modal-header h3 { margin: 4px 0 5px; font-size: 22px; }
+.build-script-modal-header p { margin: 0; color: #64748b; font-size: 13px; }
+.build-script-modal-header button { flex: 0 0 auto; white-space: nowrap; }
+.build-script-template-bar { display: grid; grid-template-columns: minmax(280px, 1fr) auto minmax(260px, 1fr); gap: 12px; align-items: end; margin: 20px 0 14px; padding: 14px 16px; border: 1px solid #b9d8f6; border-radius: 8px; background: #f0f7ff; }
+.build-script-template-bar > span { align-self: center; color: #4b647a; font-size: 12px; line-height: 1.55; }
+.build-script-help { margin-bottom: 18px; border: 1px solid #dfe7ef; border-radius: 8px; background: #fff; }
+.build-script-help summary { padding: 12px 15px; color: #255a86; font-weight: 750; cursor: pointer; background: #f8fafc; }
+.build-script-help-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px 16px 16px; }
+.build-script-help-grid div { display: grid; gap: 4px; min-width: 0; }
+.build-script-help-grid strong { color: #1f3b53; font-size: 13px; }
+.build-script-help-grid span { color: #64748b; font-size: 12px; line-height: 1.55; }
+.build-script-help code { padding: 2px 5px; border-radius: 4px; background: #edf2f7; color: #244b6b; }
+.build-script-meta { margin-bottom: 18px; }
+.build-script-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 4px 0 10px; }
+.build-script-section-heading > div { display: flex; align-items: baseline; gap: 10px; }
+.build-script-section-heading strong { color: #1f2937; font-size: 16px; }
+.build-script-section-heading span { color: #64748b; font-size: 12px; }
+.build-script-steps { display: grid; gap: 14px; min-width: 0; }
+.build-script-step { min-width: 0; padding: 17px; border: 1px solid #cfe0ef; border-radius: 8px; background: #f8fbff; }
+.build-script-step-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding-bottom: 11px; border-bottom: 1px solid #dfeaf3; }
+.build-script-step-heading > div { display: flex; align-items: center; gap: 9px; }
+.build-script-step-index { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: #1677ff; color: #fff; font-size: 12px; font-weight: 800; }
+.build-script-step-grid > label { min-width: 0; }
+.build-script-step label small { color: #718096; font-size: 11px; font-weight: 500; line-height: 1.45; }
+.build-script-step textarea { box-sizing: border-box; min-width: 0; font-family: Consolas, monospace; line-height: 1.55; resize: vertical; }
+.build-script-step textarea[data-field="command"] { min-height: 150px; }
+.build-script-actions { position: sticky; z-index: 4; bottom: -24px; margin: 20px -28px -24px; padding: 14px 28px; border-top: 1px solid #e6ecf2; background: rgba(255,255,255,.97); }
+.build-script-count { padding: 5px 10px; border-radius: 999px; color: #175c91; background: #e8f4ff; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.build-script-preview { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.build-script-preview span { max-width: 100%; padding: 6px 9px; border-radius: 8px; color: #496173; background: rgba(235, 242, 248, .86); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  #build-script-modal { width: calc(100vw - 16px); }
+  .build-script-form { padding-inline: 16px; }
+  .build-script-modal-header { margin-inline: -16px; padding-inline: 16px; }
+  .build-script-modal-header h3 { font-size: 20px; }
+  .build-script-template-bar { grid-template-columns: 1fr; align-items: stretch; }
+  .build-script-help-grid, .build-script-step-grid, .build-script-meta { grid-template-columns: 1fr; }
+  .build-script-step-grid .wide { grid-column: 1; }
+  .build-script-actions { margin-inline: -16px; padding-inline: 16px; }
+}

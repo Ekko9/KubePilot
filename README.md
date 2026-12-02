@@ -247,6 +247,12 @@ ingress:
 
 每次执行创建独立 Kubernetes Job：Git init container 拉取代码，可选的编译 init containers 按顺序完成前后端编译，Kaniko 再根据 Dockerfile 构建、缓存并推送镜像，平台实时采集各阶段状态和日志。
 
+平台按“构建脚本 → 构建配置 → 执行历史”组织：先用结构化表单维护可复用编译步骤，再由构建配置关联 Git、脚本、Dockerfile 和目标镜像。执行时会保存步骤快照，后续修改脚本不会改变历史记录。
+
+新建构建脚本时可直接套用 Java 前后端、Node 前端、Gradle 后端或 Maven 后端样例。样例会填写编译镜像、工作目录、环境变量和命令；套用后只需按仓库实际目录调整。工作目录始终相对 Git 仓库根目录，编译产物必须保留在仓库目录内供 Dockerfile 使用。
+
+脚本显示名称支持中文；步骤标识会成为 Kubernetes init container 名称，因此只支持小写英文字母、数字和短横线，例如 `frontend`、`backend`。
+
 - Git 支持 HTTP/HTTPS 账号密码，也支持 SSH Secret。
 - Harbor 账号密码用于推送构建产物；平台 Pod 拉取自身镜像使用 `imagePullSecrets`，两者不同。
 - `Git ref` 可以是分支、Tag 或可检出的提交引用。
@@ -254,7 +260,7 @@ ingress:
 - 若文件是 `repo/devops/Dockerfile`，常规配置为构建目录 `devops`、Dockerfile `Dockerfile`。
 - 若构建上下文为仓库根目录，则配置 `.` 和 `devops/Dockerfile`。
 - 构建参数对应 Dockerfile `ARG`，不是运行时环境变量。
-- 编译步骤使用 JSON 数组配置，每步包含 `name`、`image`、`working_dir`、`command`，并可通过 `env` 设置内网 npm、Gradle 或 Maven 参数。构建配置中的 Harbor 凭据也用于拉取同一 Registry 下的私有编译镜像。
+- 构建脚本通过结构化表单添加步骤，每步包含名称、编译镜像、工作目录、执行命令和环境变量，可用于设置内网 npm、Gradle 或 Maven 参数。构建配置中的 Harbor 凭据也用于拉取同一 Registry 下的私有编译镜像。
 - 目标镜像需包含仓库、项目、名称和 Tag。
 
 每次构建会新建 Pod；合理的 Dockerfile 分层和 Kaniko 远端缓存可避免完整重复下载依赖。超过保留数量或手工删除历史时，会同步清理关联 Job/Pod。

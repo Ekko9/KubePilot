@@ -46,6 +46,19 @@ CREATE TABLE IF NOT EXISTS `deployment_records` (
   KEY `ix_deployment_records_created_at` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `build_scripts` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(180) NOT NULL,
+  `description` VARCHAR(500) NOT NULL DEFAULT '',
+  `steps` JSON NOT NULL,
+  `created_by` VARCHAR(80) NOT NULL DEFAULT 'system',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_build_scripts_name` (`name`),
+  KEY `ix_build_scripts_name` (`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `build_configurations` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(180) NOT NULL,
@@ -60,6 +73,7 @@ CREATE TABLE IF NOT EXISTS `build_configurations` (
   `git_secret_name` VARCHAR(180) NOT NULL DEFAULT '',
   `git_auth_secret_name` VARCHAR(180) NOT NULL DEFAULT '',
   `registry_secret_name` VARCHAR(180) NOT NULL DEFAULT '',
+  `build_script_id` INT NULL,
   `build_args` JSON NOT NULL,
   `build_steps` JSON NOT NULL,
   `timeout_seconds` INT NOT NULL DEFAULT 1800,
@@ -70,7 +84,10 @@ CREATE TABLE IF NOT EXISTS `build_configurations` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_build_configurations_name` (`name`),
-  KEY `ix_build_configurations_name` (`name`)
+  KEY `ix_build_configurations_name` (`name`),
+  KEY `ix_build_configurations_build_script_id` (`build_script_id`),
+  CONSTRAINT `fk_build_configurations_script` FOREIGN KEY (`build_script_id`)
+    REFERENCES `build_scripts` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `image_builds` (

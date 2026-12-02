@@ -105,6 +105,12 @@ class BuildStep(BaseModel):
         return "/".join(parts) if parts else "."
 
 
+class BuildScriptCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    description: str = Field(default="", max_length=500)
+    steps: list[BuildStep] = Field(min_length=1, max_length=10)
+
+
 class BuildRequest(BaseModel):
     name: str = Field(pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
     git_url: str
@@ -139,6 +145,7 @@ class BuildConfigurationCreate(BaseModel):
     registry_password: str = Field(default="", max_length=4096)
     clear_git_credentials: bool = False
     clear_registry_credentials: bool = False
+    build_script_id: int | None = Field(default=None, ge=1)
     build_args: dict[str, str] = Field(default_factory=dict)
     build_steps: list[BuildStep] = Field(default_factory=list, max_length=10)
     timeout_seconds: int = Field(default=1800, ge=60, le=86400)

@@ -42,6 +42,17 @@ class DeploymentRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class BuildScript(Base):
+    __tablename__ = "build_scripts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(180), unique=True, index=True)
+    description: Mapped[str] = mapped_column(String(500), default="")
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class BuildConfiguration(Base):
     __tablename__ = "build_configurations"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -57,6 +68,7 @@ class BuildConfiguration(Base):
     git_secret_name: Mapped[str] = mapped_column(String(180), default="")
     git_auth_secret_name: Mapped[str] = mapped_column(String(180), default="")
     registry_secret_name: Mapped[str] = mapped_column(String(180), default="")
+    build_script_id: Mapped[int | None] = mapped_column(ForeignKey("build_scripts.id"), nullable=True, index=True)
     build_args: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     build_steps: Mapped[list[dict[str, str]]] = mapped_column(JSON, default=list)
     timeout_seconds: Mapped[int] = mapped_column(Integer, default=1800)

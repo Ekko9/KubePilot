@@ -60,6 +60,7 @@ def ensure_schema_upgrades() -> None:
         "build_configurations": {
             "git_auth_secret_name": "ALTER TABLE build_configurations ADD COLUMN git_auth_secret_name VARCHAR(180) NOT NULL DEFAULT ''",
             "build_steps": "ALTER TABLE build_configurations ADD COLUMN build_steps JSON NULL",
+            "build_script_id": "ALTER TABLE build_configurations ADD COLUMN build_script_id INTEGER NULL",
         },
         "alert_rules": {
             "template_id": "ALTER TABLE alert_rules ADD COLUMN template_id INTEGER NULL",

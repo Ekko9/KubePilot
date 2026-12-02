@@ -322,40 +322,45 @@ def main() -> int:
             "working_dir": ".", "command": "./gradlew :backend:bootJar --no-daemon",
             "env": {},
         }]
-        config = request("POST", "/api/build-configs", {
-            "name": f"regression-build-{SUFFIX}", "description": "online regression",
-            "enabled": False, "git_url": "https://example.invalid/repository.git",
-            "git_ref": "main", "context_dir": ".", "dockerfile": "Dockerfile",
-            "destination": f"harbor.invalid/regression/app:{SUFFIX}",
-            "namespace": TEST_NAMESPACE, "git_secret_name": "", "registry_secret_name": "",
-            "git_username": "", "git_password": "", "registry_username": "", "registry_password": "",
-            "clear_git_credentials": False, "clear_registry_credentials": False,
-            "build_steps": build_steps,
-            "build_args": {"REGRESSION": "true"}, "timeout_seconds": 60,
-            "allow_concurrent": False, "retention_count": 2,
+        script = request("POST", "/api/build-scripts", {
+            "name": f"回归构建脚本-{SUFFIX}",
+            "description": "online regression",
+            "steps": build_steps,
         })
-        assert config["build_steps"] == build_steps
-        CREATED["build_configs"].append(config["id"])
-        payload = {
-            "name": config["name"], "description": "online regression updated", "enabled": False,
-            "git_url": config["git_url"], "git_ref": "main", "context_dir": ".",
-            "dockerfile": "Dockerfile", "destination": config["destination"],
-            "namespace": TEST_NAMESPACE, "git_secret_name": "", "registry_secret_name": "",
-            "git_username": "", "git_password": "", "registry_username": "", "registry_password": "",
-            "clear_git_credentials": False, "clear_registry_credentials": False,
-            "build_steps": build_steps[:1],
-            "build_args": {"REGRESSION": "updated"}, "timeout_seconds": 60,
-            "allow_concurrent": False, "retention_count": 2,
-        }
-        updated = request("PUT", f"/api/build-configs/{config['id']}", payload)
-        assert updated["description"].endswith("updated")
-        assert updated["build_steps"] == build_steps[:1]
-        listed = next(item for item in request("GET", "/api/build-configs") if item["id"] == config["id"])
-        assert listed["build_steps"] == build_steps[:1]
-        cleanup("DELETE", f"/api/build-configs/{config['id']}")
-        return {"id": config["id"], "steps": len(updated["build_steps"])}
+        config = None
+        try:
+            assert script["steps"] == build_steps
+            config = request("POST", "/api/build-configs", {
+                "name": f"regression-build-{SUFFIX}", "description": "online regression",
+                "enabled": False, "git_url": "https://example.invalid/repository.git",
+                "git_ref": "main", "context_dir": ".", "dockerfile": "Dockerfile",
+                "destination": f"registry.invalid/regression/app:{SUFFIX}",
+                "namespace": TEST_NAMESPACE, "git_secret_name": "", "registry_secret_name": "",
+                "git_username": "", "git_password": "", "registry_username": "", "registry_password": "",
+                "clear_git_credentials": False, "clear_registry_credentials": False,
+                "build_script_id": script["id"], "build_steps": [],
+                "build_args": {"REGRESSION": "true"}, "timeout_seconds": 60,
+                "allow_concurrent": False, "retention_count": 2,
+            })
+            CREATED["build_configs"].append(config["id"])
+            assert config["build_script_id"] == script["id"]
+            assert config["build_script_name"] == script["name"]
+            updated_script = request("PUT", f"/api/build-scripts/{script['id']}", {
+                "name": script["name"], "description": "online regression updated",
+                "steps": build_steps[:1],
+            })
+            assert updated_script["steps"] == build_steps[:1]
+            listed = next(item for item in request("GET", "/api/build-configs") if item["id"] == config["id"])
+            assert listed["build_script_id"] == script["id"]
+            assert listed["build_script_name"] == script["name"]
+            assert any(item["id"] == script["id"] for item in request("GET", "/api/build-scripts"))
+            return {"config_id": config["id"], "script_id": script["id"], "steps": len(updated_script["steps"])}
+        finally:
+            if config:
+                cleanup("DELETE", f"/api/build-configs/{config['id']}")
+            cleanup("DELETE", f"/api/build-scripts/{script['id']}")
 
-    check("build configuration create, edit, list and delete", build_config_flow)
+    check("build script and referenced configuration create, edit, list and delete", build_config_flow)
     def build_history_flow():
         history = request("GET", "/api/builds?limit=500")
         if not history:

@@ -22,6 +22,7 @@
     'release-history': ['发布历史', '查看升级与回滚执行状态、事件和容器日志'],
     pods: ['Pod 监控', 'Pod 运行状态与资源消耗'],
     nodes: ['服务器监控', 'Kubernetes 节点 CPU、内存与磁盘'],
+    'build-scripts': ['构建脚本', '维护可复用的前端、后端及组合编译步骤'],
     'build-configs': ['构建配置', '复用 Git、Dockerfile 和镜像发布参数'],
     'build-history': ['执行历史', '查看构建状态、日志和产物信息'],
     resources: ['资源管理', '查看、编辑、比较并回退命名空间资源配置'],
@@ -465,7 +466,7 @@
       if (name === 'release-history') await loadReleaseHistory();
       if (name === 'pods') await loadPods();
       if (name === 'nodes') await loadNodes();
-      if (name === 'build-configs' || name === 'build-history') await loadBuilds();
+      if (name === 'build-scripts' || name === 'build-configs' || name === 'build-history') await loadBuilds();
       if (name === 'resources') await loadResourceManager();
       if (name === 'alerts') await loadAlerts();
       if (name === 'alert-events') await loadAlertEvents();
@@ -1170,14 +1171,28 @@
   });
   var allBuilds = [];
   var allBuildConfigs = [];
+  var allBuildScripts = [];
   var editingBuildConfigId = null;
+  var editingBuildScriptId = null;
   var buildHistoryTimer = null;
   async function loadBuilds() {
-    var data = await Promise.all([api('/api/builds?limit=500'), api('/api/build-configs')]);
+    var data = await Promise.all([api('/api/builds?limit=500'), api('/api/build-configs'), api('/api/build-scripts')]);
     allBuilds = data[0];
     allBuildConfigs = data[1];
+    allBuildScripts = data[2];
+    renderBuildScripts();
     renderBuildConfigs();
     renderBuilds();
+  }
+  function renderBuildScripts() {
+    var host = document.getElementById('build-scripts-list');
+    if (!host) return;
+    var rows = pageRows('build-scripts', allBuildScripts, renderBuildScripts, 8);
+    host.innerHTML = rows.length ? rows.map(function (x) {
+      var steps = x.steps || [];
+      var preview = steps.map(function (step, index) { return '<span>' + (index + 1) + '. ' + esc(step.name) + ' · ' + esc(step.image) + '</span>'; }).join('');
+      return '<div class="artifact-card build-config-card"><div class="build-config-main"><div class="build-config-heading"><div><strong>' + esc(x.name) + '</strong><small>' + esc(x.description || '未填写说明') + '</small></div><span class="build-script-count">' + steps.length + ' 个步骤</span></div><div class="build-script-preview">' + (preview || '<span>无编译步骤</span>') + '</div></div><div class="build-config-actions"><button class="action-edit" onclick="kpEditBuildScript(' + x.id + ')">编辑</button><button class="action-danger" onclick="kpDeleteBuildScript(' + x.id + ')">删除</button></div></div>';
+    }).join('') : '<p class="muted">暂无构建脚本，请先创建可复用编译流程。</p>';
   }
   function renderBuildConfigs() {
     var rows = pageRows('build-configs', allBuildConfigs, renderBuildConfigs, 8);
@@ -1185,7 +1200,7 @@
       var status = x.enabled ? '<span class="build-status is-enabled"><i></i>启用中</span>' : '<span class="build-status is-disabled"><i></i>已停用</span>';
       var toggleLabel = x.enabled ? '停用' : '启用';
       var toggleClass = x.enabled ? 'action-warn' : 'action-success';
-      return '<div class="artifact-card build-config-card"><div class="build-config-main"><div class="build-config-heading"><div><strong>' + esc(x.name) + '</strong><small>' + esc(x.description || x.git_url) + '</small></div><div class="build-config-status">' + status + '</div></div><div class="config-meta"><span>Git：' + esc(x.git_ref) + '</span><span>镜像：' + esc(x.destination) + '</span><span>编译步骤：' + (x.build_steps || []).length + '</span><span>凭证：Git ' + (x.has_git_credentials ? '已配置' : '未配置') + ' · Harbor ' + (x.has_registry_credentials ? '已配置' : '未配置') + '</span><span>超时：' + x.timeout_seconds + ' 秒</span><span>保留：' + x.retention_count + ' 条</span></div></div><div class="build-config-actions"><button class="action-success" onclick="kpRunBuildConfig(' + x.id + ')">运行</button><button class="action-edit" onclick="kpEditBuildConfig(' + x.id + ')">编辑</button><button class="' + toggleClass + '" onclick="kpToggleBuildConfig(' + x.id + ')">' + toggleLabel + '</button><button class="action-danger" onclick="kpDeleteBuildConfig(' + x.id + ')">删除</button></div></div>';
+return '<div class="artifact-card build-config-card"><div class="build-config-main"><div class="build-config-heading"><div><strong>' + esc(x.name) + '</strong><small>' + esc(x.description || x.git_url) + '</small></div><div class="build-config-status">' + status + '</div></div><div class="config-meta"><span>Git：' + esc(x.git_ref) + '</span><span>镜像：' + esc(x.destination) + '</span><span>构建脚本：' + esc(x.build_script_name || ((x.build_steps || []).length ? '旧版内嵌步骤' : '无')) + '</span><span>凭证：Git ' + (x.has_git_credentials ? '已配置' : '未配置') + ' · Harbor ' + (x.has_registry_credentials ? '已配置' : '未配置') + '</span><span>超时：' + x.timeout_seconds + ' 秒</span><span>保留：' + x.retention_count + ' 条</span></div></div><div class="build-config-actions"><button class="action-success" onclick="kpRunBuildConfig(' + x.id + ')">运行</button><button class="action-edit" onclick="kpEditBuildConfig(' + x.id + ')">编辑</button><button class="' + toggleClass + '" onclick="kpToggleBuildConfig(' + x.id + ')">' + toggleLabel + '</button><button class="action-danger" onclick="kpDeleteBuildConfig(' + x.id + ')">删除</button></div></div>';
     }).join('') : '<p class="muted">暂无构建配置，请先新建一个可复用配置。</p>';
   }
   function renderBuilds() {
@@ -1208,7 +1223,6 @@
           '</td><td>' +
           esc(x.created_by) +
           '</td><td><div class="actions build-history-actions">' +
-          (x.config_id ? '<button class="action-edit" onclick="kpEditBuildConfig(' + x.config_id + ')">编辑配置</button>' : '') +
           '<button class="action-info" onclick="kpBuildLog(' +
           x.id +
           ')">日志</button><button class="action-danger" onclick="kpDeleteBuild(' + x.id + ')">删除</button></div></td></tr>'
@@ -1252,7 +1266,7 @@
         git_url: item.git_url, git_ref: item.git_ref, context_dir: item.context_dir,
         dockerfile: item.dockerfile, destination: item.destination, namespace: item.namespace,
         git_secret_name: '', registry_secret_name: '', build_args: item.build_args || {},
-        build_steps: item.build_steps || [],
+        build_script_id: item.build_script_id || null, build_steps: item.build_steps || [],
         timeout_seconds: item.timeout_seconds, allow_concurrent: item.allow_concurrent,
         retention_count: item.retention_count,
       }) });
@@ -1342,6 +1356,105 @@
     podLogState = null;
     this.classList.remove('is-log-expanded');
   });
+  var buildScriptPresets = {
+    java_fullstack: {
+      summary: '适用于当前 Java 前后端仓库：先构建 frontend，再生成 backend fat JAR。',
+      name: 'Java 前后端编译',
+      description: 'Node 构建前端，Gradle 构建后端并统一输出 ma-ha-server.jar',
+      steps: [
+        { name: 'frontend', image: 'registry.example.com/build/node:24', working_dir: 'frontend', command: 'npm install --legacy-peer-deps --no-audit --no-fund && npm run build', env: {} },
+        { name: 'backend', image: 'registry.example.com/build/gradle:jdk17', working_dir: '.', command: [
+          'set -eu',
+          'chmod +x gradlew',
+          './gradlew :backend:clean :backend:bootJar --no-daemon',
+          'rm -f backend/build/libs/ma-ha-server.jar',
+          "JAR_FILE=$(find backend/build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' ! -name 'ma-ha-server.jar' | head -n 1)",
+          'test -n "$JAR_FILE"',
+          'cp "$JAR_FILE" backend/build/libs/ma-ha-server.jar',
+          'echo "Using JAR: $JAR_FILE"'
+        ].join('\n'), env: { GRADLE_USER_HOME: '/workspace/.gradle' } }
+      ]
+    },
+    node_frontend: {
+      summary: '适用于 package.json 位于 frontend 目录、产物输出到 frontend/dist 的前端项目。',
+      name: 'Node 前端编译',
+      description: '安装前端依赖并生成 dist 静态文件',
+      steps: [{ name: 'frontend', image: 'node:20-alpine', working_dir: 'frontend', command: 'npm ci --no-audit --no-fund && npm run build', env: {} }]
+    },
+    gradle_backend: {
+      summary: '适用于仓库根目录包含 gradlew、后端模块名为 backend 的 Gradle 项目。',
+      name: 'Gradle 后端编译',
+      description: '使用 Gradle Wrapper 生成后端可运行 JAR',
+      steps: [{ name: 'backend', image: 'gradle:8-jdk17', working_dir: '.', command: 'chmod +x gradlew && ./gradlew :backend:clean :backend:bootJar --no-daemon', env: { GRADLE_USER_HOME: '/workspace/.gradle' } }]
+    },
+    maven_backend: {
+      summary: '适用于仓库根目录包含 pom.xml 的 Maven 项目。',
+      name: 'Maven 后端编译',
+      description: '使用 Maven 生成后端 JAR',
+      steps: [{ name: 'backend', image: 'maven:3.9-eclipse-temurin-17', working_dir: '.', command: 'mvn -B -DskipTests clean package', env: { MAVEN_OPTS: '-Dmaven.repo.local=/workspace/.m2/repository' } }]
+    }
+  };
+  function buildScriptStepCard(step) {
+    step = step || {};
+    return '<div class="build-script-step"><div class="build-script-step-heading"><div><span class="build-script-step-index"></span><strong>构建步骤</strong></div><button type="button" class="action-danger" onclick="this.closest(&quot;.build-script-step&quot;).remove();kpRenumberBuildScriptSteps()">删除</button></div><div class="form-grid build-script-step-grid"><label>步骤标识<input data-field="name" required pattern="^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" title="仅支持小写英文字母、数字和短横线，且必须以字母或数字开头和结尾" value="' + esc(step.name || '') + '" placeholder="例如：frontend"><small>用于 Kubernetes 容器名：仅支持小写英文、数字和短横线。</small></label><label>编译镜像<input data-field="image" required value="' + esc(step.image || '') + '" placeholder="例如：node:20-alpine"><small>填写包含编译工具的完整镜像地址。</small></label><label>工作目录<input data-field="working_dir" value="' + esc(step.working_dir || '.') + '" placeholder="例如：frontend 或 ."><small>相对 Git 仓库根目录，不能使用 ../ 跳出仓库。</small></label><label>环境变量 JSON<textarea data-field="env" rows="3" spellcheck="false" placeholder="{&quot;CI&quot;:&quot;true&quot;}">' + esc(JSON.stringify(step.env || {}, null, 2)) + '</textarea><small>可留空或填写 JSON 对象，适合配置内网依赖源。</small></label><label class="wide">执行命令<textarea data-field="command" rows="7" required spellcheck="false" placeholder="npm ci && npm run build">' + esc(step.command || '') + '</textarea><small>使用 /bin/sh -ec 执行；多条命令可换行，任一失败会停止后续步骤。</small></label></div></div>';
+  }
+  function appendBuildScriptStep(step) { document.getElementById('build-script-steps').insertAdjacentHTML('beforeend', buildScriptStepCard(step)); window.kpRenumberBuildScriptSteps(); }
+  window.kpRenumberBuildScriptSteps = function () {
+    var rows = document.querySelectorAll('#build-script-steps .build-script-step');
+    rows.forEach(function (row, index) { row.querySelector('.build-script-step-index').textContent = String(index + 1); row.querySelector('strong').textContent = '步骤 ' + (index + 1); });
+    document.getElementById('build-script-step-count').textContent = rows.length + ' 个步骤';
+  };
+  function prepareBuildScriptModal(item) {
+    editingBuildScriptId = item ? item.id : null;
+    var form = document.getElementById('build-script-form');
+    form.reset();
+    form.elements.name.value = item ? item.name : '';
+    form.elements.description.value = item ? (item.description || '') : '';
+    document.getElementById('build-script-preset').value = '';
+    document.getElementById('build-script-preset-summary').textContent = item ? '编辑模式不会自动覆盖现有步骤，需要时可重新套用样例。' : '选择模板后会自动填写脚本名称、说明和全部步骤。';
+    document.getElementById('build-script-steps').innerHTML = '';
+    (item && item.steps && item.steps.length ? item.steps : [{}]).forEach(appendBuildScriptStep);
+    document.getElementById('build-script-modal-title').textContent = item ? '编辑构建脚本' : '新建构建脚本';
+  }
+  window.kpOpenBuildScript = function () { prepareBuildScriptModal(null); document.getElementById('build-script-modal').showModal(); };
+  window.kpEditBuildScript = function (id) { var item = allBuildScripts.find(function (x) { return x.id === id; }); if (!item) return; prepareBuildScriptModal(item); document.getElementById('build-script-modal').showModal(); };
+  window.kpDeleteBuildScript = async function (id) { if (!confirm('确认删除该构建脚本？被构建配置引用的脚本不能删除。')) return; try { await api('/api/build-scripts/' + id, { method: 'DELETE' }); toast('构建脚本已删除'); loadBuilds(); } catch (err) { toast(err.message, true); } };
+  document.getElementById('build-script-preset').onchange = function () {
+    var preset = buildScriptPresets[this.value];
+    document.getElementById('build-script-preset-summary').textContent = preset ? preset.summary : '选择模板后会自动填写脚本名称、说明和全部步骤。';
+  };
+  document.getElementById('apply-build-script-preset').onclick = function () {
+    var preset = buildScriptPresets[document.getElementById('build-script-preset').value];
+    if (!preset) { toast('请先选择一个样例模板', true); return; }
+    var rows = Array.from(document.querySelectorAll('#build-script-steps .build-script-step'));
+    var hasContent = rows.some(function (row) { return row.querySelector('[data-field="name"]').value.trim() || row.querySelector('[data-field="image"]').value.trim() || row.querySelector('[data-field="command"]').value.trim(); });
+    if (hasContent && !confirm('套用模板会替换当前步骤，确认继续？')) return;
+    var form = document.getElementById('build-script-form');
+    form.elements.name.value = preset.name;
+    form.elements.description.value = preset.description;
+    document.getElementById('build-script-steps').innerHTML = '';
+    preset.steps.forEach(appendBuildScriptStep);
+    toast('已套用“' + preset.name + '”模板，可按项目实际路径继续调整');
+  };
+  document.getElementById('add-build-script-step').onclick = function () { appendBuildScriptStep({}); };
+  document.getElementById('build-script-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var rows = Array.from(document.querySelectorAll('#build-script-steps .build-script-step'));
+    var steps;
+    try {
+      steps = rows.map(function (row) { return { name: row.querySelector('[data-field="name"]').value.trim(), image: row.querySelector('[data-field="image"]').value.trim(), working_dir: row.querySelector('[data-field="working_dir"]').value.trim() || '.', command: row.querySelector('[data-field="command"]').value.trim(), env: JSON.parse(row.querySelector('[data-field="env"]').value || '{}') }; });
+      if (!steps.length || steps.some(function (x) { return !x.name || !x.image || !x.command; })) throw new Error('步骤标识、编译镜像和执行命令不能为空');
+      if (steps.some(function (x) { return !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(x.name); })) throw new Error('步骤标识仅支持小写英文、数字和短横线，且必须以字母或数字开头和结尾');
+    } catch (err) {
+      toast(err instanceof SyntaxError ? '环境变量必须是合法 JSON 对象' : err.message, true);
+      return;
+    }
+    var f = new FormData(e.target);
+    try { await api('/api/build-scripts' + (editingBuildScriptId ? '/' + editingBuildScriptId : ''), { method: editingBuildScriptId ? 'PUT' : 'POST', body: JSON.stringify({ name: f.get('name'), description: f.get('description'), steps: steps }) }); e.target.closest('dialog').close(); toast(editingBuildScriptId ? '构建脚本已更新' : '构建脚本已保存'); loadBuilds(); } catch (err) { toast(err.message, true); }
+  });
+  var buildStepsLabel = document.querySelector('#build-config-form textarea[name="build_steps"]').closest('label'); buildStepsLabel.classList.add('hidden'); buildStepsLabel.insertAdjacentHTML('beforebegin', '<label class="wide">构建脚本<select name="build_script_id"><option value="">不执行编译，直接构建镜像</option></select><small class="hint wide">脚本执行后，再由 Kaniko 构建镜像。</small></label>');
+  document.querySelector('#build-run-form textarea[name="build_steps"]').closest('label').classList.add('hidden');
+
   function prepareBuildConfigModal(item) {
     editingBuildConfigId = item ? item.id : null;
     var form = document.getElementById('build-config-form');
@@ -1358,7 +1471,8 @@
     form.elements.dockerfile.value = item ? item.dockerfile : 'Dockerfile';
     form.elements.timeout_seconds.value = item ? item.timeout_seconds : 1800;
     form.elements.retention_count.value = item ? item.retention_count : 20;
-    form.elements.build_steps.value = JSON.stringify(item ? (item.build_steps || []) : [], null, 2);
+    form.elements.build_script_id.innerHTML = '<option value="">不执行编译，直接构建镜像</option>' + allBuildScripts.map(function (script) { return '<option value="' + script.id + '">' + esc(script.name) + '（' + (script.steps || []).length + ' 步）</option>'; }).join('');
+    form.elements.build_script_id.value = item && item.build_script_id ? String(item.build_script_id) : '';
     form.elements.build_args.value = JSON.stringify(item ? (item.build_args || {}) : {}, null, 2);
     form.elements.git_username.value = '';
     form.elements.git_password.value = '';
@@ -1370,6 +1484,7 @@
     document.getElementById('clear-registry-credentials-field').classList.toggle('hidden', !(item && item.has_registry_credentials));
     document.getElementById('build-config-modal-title').textContent = item ? '编辑构建配置' : '新建构建配置';
   }
+  window.kpOpenBuildConfig = function () { prepareBuildConfigModal(null); document.getElementById('build-config-modal').showModal(); };
   window.kpEditBuildConfig = function (id) {
     var item = allBuildConfigs.find(function (x) { return x.id === id; });
     if (!item) return;
@@ -1383,9 +1498,8 @@
     var form = document.getElementById('build-run-form');
     form.reset();
     form.elements.config_id.value = id;
-    form.elements.build_steps.value = JSON.stringify(item.build_steps || [], null, 2);
     form.elements.build_args.value = JSON.stringify(item.build_args || {}, null, 2);
-    document.getElementById('build-run-summary').textContent = item.name + ' · ' + item.git_url + ' · 默认分支 ' + item.git_ref;
+    document.getElementById('build-run-summary').textContent = item.name + ' · ' + item.git_url + ' · 默认分支 ' + item.git_ref + ' · 构建脚本 ' + (item.build_script_name || '无');
     document.getElementById('build-run-modal').showModal();
   };
   window.kpDeleteBuildConfig = async function (id) {
@@ -1397,20 +1511,17 @@
     var f = new FormData(e.target);
     var payload;
     try {
-      payload = { name: f.get('name'), description: f.get('description'), enabled: f.get('enabled') === 'on', git_url: f.get('git_url'), git_ref: f.get('git_ref'), context_dir: f.get('context_dir'), dockerfile: f.get('dockerfile'), destination: f.get('destination'), namespace: f.get('namespace'), git_username: f.get('git_username'), git_password: f.get('git_password'), registry_username: f.get('registry_username'), registry_password: f.get('registry_password'), clear_git_credentials: f.get('clear_git_credentials') === 'on', clear_registry_credentials: f.get('clear_registry_credentials') === 'on', build_steps: JSON.parse(f.get('build_steps') || '[]'), build_args: JSON.parse(f.get('build_args') || '{}'), timeout_seconds: Number(f.get('timeout_seconds')), allow_concurrent: f.get('allow_concurrent') === 'on', retention_count: Number(f.get('retention_count')) };
-      if (!Array.isArray(payload.build_steps)) throw new Error('steps');
-    } catch (err) { toast('编译步骤和构建参数必须是合法 JSON，编译步骤必须为数组', true); return; }
+      payload = { name: f.get('name'), description: f.get('description'), enabled: f.get('enabled') === 'on', git_url: f.get('git_url'), git_ref: f.get('git_ref'), context_dir: f.get('context_dir'), dockerfile: f.get('dockerfile'), destination: f.get('destination'), namespace: f.get('namespace'), git_username: f.get('git_username'), git_password: f.get('git_password'), registry_username: f.get('registry_username'), registry_password: f.get('registry_password'), clear_git_credentials: f.get('clear_git_credentials') === 'on', clear_registry_credentials: f.get('clear_registry_credentials') === 'on', build_script_id: f.get('build_script_id') ? Number(f.get('build_script_id')) : null, build_steps: [], build_args: JSON.parse(f.get('build_args') || '{}'), timeout_seconds: Number(f.get('timeout_seconds')), allow_concurrent: f.get('allow_concurrent') === 'on', retention_count: Number(f.get('retention_count')) };
+    } catch (err) { toast('Docker 构建参数必须是合法 JSON', true); return; }
     try { await api('/api/build-configs' + (editingBuildConfigId ? '/' + editingBuildConfigId : ''), { method: editingBuildConfigId ? 'PUT' : 'POST', body: JSON.stringify(payload) }); e.target.closest('dialog').close(); toast(editingBuildConfigId ? '构建配置已更新' : '构建配置已保存'); loadBuilds(); } catch (err) { toast(err.message, true); }
   });
   document.getElementById('build-run-form').addEventListener('submit', async function (e) {
     e.preventDefault();
-    var f = new FormData(e.target); var args; var steps;
+    var f = new FormData(e.target); var args;
     try {
       args = JSON.parse(f.get('build_args') || '{}');
-      steps = JSON.parse(f.get('build_steps') || '[]');
-      if (!Array.isArray(steps)) throw new Error('steps');
-    } catch (err) { toast('编译步骤和构建参数必须是合法 JSON，编译步骤必须为数组', true); return; }
-    try { await api('/api/build-configs/' + f.get('config_id') + '/run', { method: 'POST', body: JSON.stringify({ git_ref: f.get('git_ref') || null, destination: f.get('destination') || null, build_args: args, build_steps: steps }) }); e.target.closest('dialog').close(); toast('构建任务已创建'); loadBuilds(); } catch (err) { toast(err.message, true); }
+    } catch (err) { toast('Docker 构建参数必须是合法 JSON', true); return; }
+    try { await api('/api/build-configs/' + f.get('config_id') + '/run', { method: 'POST', body: JSON.stringify({ git_ref: f.get('git_ref') || null, destination: f.get('destination') || null, build_args: args }) }); e.target.closest('dialog').close(); toast('构建任务已创建'); loadBuilds(); } catch (err) { toast(err.message, true); }
   });
   document
     .getElementById('build-form')
