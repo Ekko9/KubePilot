@@ -3060,7 +3060,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     var email = String(data.get('email') || '').trim();
     var phone = String(data.get('phone') || '').trim();
     var emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    var phonePattern = /^\+?[0-9][0-9() -]*[0-9]$/;
+    var phonePattern = /^1[3-9][0-9]{9}$/;
     if (!displayName || (!editingUserId && !String(data.get('username') || '').trim()) || (!editingUserId && !String(data.get('role') || '').trim()) || !email || (!editingUserId && !phone)) {
       toast('新增人员的中文名、用户名、角色、邮箱和手机号均为必填项', true);
       return;
@@ -3070,8 +3070,8 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       userForm.elements.email.focus();
       return;
     }
-    if (phone && (phone.length < 7 || phone.length > 20 || !phonePattern.test(phone))) {
-      toast('请输入有效手机号，7–20 位数字，可包含 +、空格、括号或连字符', true);
+    if (phone && !phonePattern.test(phone)) {
+      toast('请输入 11 位中国大陆手机号，以 1 开头，第二位为 3–9，仅支持数字', true);
       userForm.elements.phone.focus();
       return;
     }

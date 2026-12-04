@@ -241,7 +241,7 @@ class UserCreate(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     email: EmailStr
-    phone: str = Field(min_length=7, max_length=20, pattern=r"^\+?[0-9][0-9() -]*[0-9]$")
+    phone: str = Field(min_length=11, max_length=11, pattern=r"^1[3-9][0-9]{9}$")
     role: Literal["tester", "developer", "operator", "admin"]
 
     @field_validator("display_name")
@@ -261,7 +261,7 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     display_name: str = Field(default="", max_length=120)
     email: EmailStr
-    phone: str = Field(default="", max_length=40, pattern=r"^[0-9+() -]*$")
+    phone: str = Field(default="", max_length=11, pattern=r"^(?:1[3-9][0-9]{9})?$")
     password: str | None = Field(default=None, min_length=8, max_length=128)
     role: Literal["tester", "developer", "operator", "admin"] = "operator"
     is_active: bool = True

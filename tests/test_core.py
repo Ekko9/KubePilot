@@ -1087,18 +1087,18 @@ def test_node_disk_alert_and_mount_path_config():
 def test_user_payloads_support_personnel_management():
     created = UserCreate(
         username="ops.user-01", display_name=" 运维用户 ", password="Strong9!password", email="ops@example.com",
-        phone="+86 13800138000", role="tester",
+        phone="13800138000", role="tester",
     )
     updated = UserUpdate(
-        email="new-ops@example.com", phone="021-12345678", password=None,
+        email="new-ops@example.com", phone="13900139000", password=None,
         role="admin", is_active=False,
     )
     reset = UserUpdate(email="ops@example.com", password="Strong9!password")
 
     assert created.username == "ops.user-01"
     assert created.display_name == "运维用户"
-    assert created.phone == "+86 13800138000"
-    assert updated.phone == "021-12345678"
+    assert created.phone == "13800138000"
+    assert updated.phone == "13900139000"
     assert updated.password is None
     assert reset.password == "Strong9!password"
     assert created.role == "tester"
@@ -1126,12 +1126,39 @@ def test_user_payloads_support_personnel_management():
         )
 
 
+@pytest.mark.parametrize("phone", [
+    "13800138000", "16612345678", "19912345678",
+])
+def test_user_create_and_update_accept_mainland_mobile_numbers(phone):
+    assert UserCreate(
+        username="phone-user", display_name="测试人员", password="Strong9!password",
+        email="phone@example.com", phone=phone, role="operator",
+    ).phone == phone
+    assert UserUpdate(email="phone@example.com", phone=phone).phone == phone
+
+
+@pytest.mark.parametrize("phone", [
+    "1380013800", "138001380000", "23800138000", "12800138000",
+    "+8613800138000", "138 0013 8000", "138-0013-8000", "021-12345678",
+    "1380013800x", "１３８００１３８０００", "1-----1",
+])
+def test_user_create_and_update_reject_invalid_mobile_numbers(phone):
+    with pytest.raises(ValidationError, match="phone"):
+        UserCreate(
+            username="phone-user", display_name="测试人员", password="Strong9!password",
+            email="phone@example.com", phone=phone, role="operator",
+        )
+    with pytest.raises(ValidationError, match="phone"):
+        UserUpdate(email="phone@example.com", phone=phone)
+
+
 @pytest.mark.parametrize("field,valid,invalid", [
     ("email", ["changjun.li@example.com", "ops.user+alerts@example.com",
                "user@example.cn", "user@example.com.cn"],
      ["not-an-email", "ops@example", "ops user@example.com"]),
-    ("phone", ["13800138000", "+86 13800138000", "021-12345678"],
-     ["not-a-phone", "13800138000x", "++8613800138000"]),
+    ("phone", ["13800138000", "16612345678", "19912345678"],
+     ["not-a-phone", "13800138000x", "+8613800138000", "138 0013 8000",
+      "021-12345678", "23800138000", "12800138000", "1380013800", "138001380000"]),
     ("username", ["licj", "ops.user-01", "ops_user"], ["ops user", "ops@user"]),
 ])
 def test_user_form_html_patterns_accept_valid_contact_details(field, valid, invalid):
