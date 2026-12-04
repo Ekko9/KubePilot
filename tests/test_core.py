@@ -182,6 +182,13 @@ def test_manual_release_image_prefills_current_image_and_selects_tag():
     assert "自动带出当前运行镜像并选中 Tag" in functions
 
 
+def test_live_auth_audit_uses_current_required_user_fields():
+    script = Path("scripts/verify_auth_audit.py").read_text(encoding="utf-8")
+
+    assert script.count('"phone": "13800138000"') >= 3
+    assert 'detail["resolved_by"] == "在线验收用户"' in script
+
+
 def test_database_utc_times_are_rendered_in_configured_display_timezone():
     template = open("app/templates/index.html", encoding="utf-8").read()
     javascript = open("app/static/app.js", encoding="utf-8").read()

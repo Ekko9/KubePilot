@@ -57,17 +57,20 @@ def main() -> None:
         call("POST", "/api/users", {
             "username": f"weak-{username}", "password": "weakpass",
             "display_name": "弱密码测试", "email": f"weak-{username}@example.com",
+            "phone": "13800138000",
             "role": "operator",
         }, admin_token, expected=422)
         created = call("POST", "/api/users", {
             "username": username, "password": initial_password,
             "display_name": "在线验收用户", "email": f"{username}@example.com",
+            "phone": "13800138000",
             "role": "operator",
         }, admin_token)
         user_id = created["id"]
         assert created["must_change_password"] is True
         call("PUT", f"/api/users/{user_id}", {
             "display_name": "在线验收用户", "email": f"{username}@example.com",
+            "phone": "13800138000",
             "password": "weakpass", "role": "operator", "is_active": True,
         }, admin_token, expected=422)
 
@@ -119,7 +122,7 @@ def main() -> None:
                 "status": "resolved", "assignee": username, "note": "在线验收：问题已解决",
             }, user_token)
             detail = call("GET", f"/api/incidents/{incident_id}", token=user_token)
-            assert detail["status"] == "resolved" and detail["resolved_by"] == username
+            assert detail["status"] == "resolved" and detail["resolved_by"] == "在线验收用户"
             assert len(detail["activities"]) >= 2
             incident_workflow = "processing-and-resolution-passed"
         call("GET", "/api/audit-logs", token=user_token, expected=403)
