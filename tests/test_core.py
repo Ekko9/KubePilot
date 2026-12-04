@@ -1126,6 +1126,36 @@ def test_user_payloads_support_personnel_management():
         )
 
 
+@pytest.mark.parametrize("field,valid,invalid", [
+    ("email", ["changjun.li@example.com", "ops.user+alerts@example.com",
+               "user@example.cn", "user@example.com.cn"],
+     ["not-an-email", "ops@example", "ops user@example.com"]),
+    ("phone", ["13800138000", "+86 13800138000", "021-12345678"],
+     ["not-a-phone", "13800138000x", "++8613800138000"]),
+    ("username", ["licj", "ops.user-01", "ops_user"], ["ops user", "ops@user"]),
+])
+def test_user_form_html_patterns_accept_valid_contact_details(field, valid, invalid):
+    from html.parser import HTMLParser
+
+    class InputParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.patterns = {}
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "input" and "pattern" in attrs:
+                self.patterns[attrs.get("name")] = attrs["pattern"]
+
+    parser = InputParser()
+    parser.feed(Path("app/templates/index.html").read_text(encoding="utf-8"))
+    pattern = parser.patterns[field]
+    for value in valid:
+        assert re.fullmatch(pattern, value), (field, value)
+    for value in invalid:
+        assert not re.fullmatch(pattern, value), (field, value)
+
+
 def test_notification_channel_message_template():
     title, message = render_channel_message(
         {

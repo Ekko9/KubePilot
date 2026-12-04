@@ -6,6 +6,8 @@ KubePilot DevOps 是面向 Kubernetes 集群的轻量化自动发布与运维平
 
 详细业务能力请阅读 [docs/FUNCTIONS.md](docs/FUNCTIONS.md)。
 
+人员邮箱支持 `.com`、`.cn`、`.com.cn` 等多级域名，例如 `user@example.com.cn`；校验的是邮箱格式，不验证邮箱是否真实存在。新增和编辑人员共用格式校验。
+
 ## 1. 交付物
 
 ```text
