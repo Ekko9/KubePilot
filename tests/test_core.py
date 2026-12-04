@@ -169,6 +169,19 @@ def test_monitor_resources_use_consistent_name():
     assert "logs ds/devops-platform-monitor" in readme
 
 
+def test_manual_release_image_prefills_current_image_and_selects_tag():
+    template = Path("app/templates/index.html").read_text(encoding="utf-8")
+    javascript = Path("app/static/app.js").read_text(encoding="utf-8")
+    functions = Path("docs/FUNCTIONS.md").read_text(encoding="utf-8")
+
+    assert 'value="__custom__"' not in template
+    assert "function imageWithEditableTag(image)" in javascript
+    assert "function selectImageTag(input)" in javascript
+    assert "customInput.value = imageWithEditableTag(currentImage);" in javascript
+    assert "input.setSelectionRange(tagStart, value.length);" in javascript
+    assert "自动带出当前运行镜像并选中 Tag" in functions
+
+
 def test_database_utc_times_are_rendered_in_configured_display_timezone():
     template = open("app/templates/index.html", encoding="utf-8").read()
     javascript = open("app/static/app.js", encoding="utf-8").read()

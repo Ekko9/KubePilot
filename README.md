@@ -271,7 +271,7 @@ ingress:
 
 发布管理只修改 Deployment 指定容器的镜像，不修改端口、资源限制、探针、环境变量或卷。这些配置应先在资源管理中编辑。
 
-发布时选择命名空间、Deployment 和镜像，实时查看 rollout、事件和 Pod 日志。发布历史记录操作人、镜像、状态和 Revision。回滚使用下拉框选择可用 Revision，并同时显示镜像和创建时间。
+发布时选择命名空间、Deployment 和镜像，实时查看 rollout、事件和 Pod 日志。选择手工镜像地址会自动带出当前运行镜像并选中 Tag，一般只需输入新 Tag，无需重复填写 Registry、项目和镜像名。发布历史记录操作人、镜像、状态和 Revision。回滚使用下拉框选择可用 Revision，并同时显示镜像和创建时间。
 
 资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 额外支持实时日志。
 

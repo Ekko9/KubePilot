@@ -154,7 +154,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 
 - 按命名空间筛选 Deployment。
 - 选择应用后读取当前容器和镜像。
-- 镜像可关联平台成功构建记录，也可输入完整地址。
+- 镜像可关联平台成功构建记录，也可手工输入。选择“手工输入镜像地址”时自动带出当前运行镜像并选中 Tag，通常只需键入新 Tag；使用 Digest 的当前镜像会转换为同仓库的 Tag 输入形式。
 - 只修改选定容器镜像，不修改端口、资源、探针、环境变量或卷。
 - 使用 Deployment RollingUpdate 执行升级。
 

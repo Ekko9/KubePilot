@@ -614,6 +614,23 @@
     seen.add(value);
     target.push({ value: value, label: value + '  ·  ' + source });
   }
+  function imageWithEditableTag(image) {
+    var current = String(image || '').trim();
+    if (!current) return '';
+    var digestAt = current.indexOf('@');
+    if (digestAt >= 0) current = current.slice(0, digestAt);
+    var lastSlash = current.lastIndexOf('/');
+    var lastColon = current.lastIndexOf(':');
+    return lastColon > lastSlash ? current : current + ':';
+  }
+  function selectImageTag(input) {
+    var value = input.value;
+    var lastSlash = value.lastIndexOf('/');
+    var lastColon = value.lastIndexOf(':');
+    var tagStart = lastColon > lastSlash ? lastColon + 1 : value.length;
+    input.focus();
+    input.setSelectionRange(tagStart, value.length);
+  }
   function populateImages(deployment) {
     var namespace = namespaceSelect.value;
     var application = applicationSelect.value;
@@ -638,11 +655,13 @@
     options.push({ value: '__custom__', label: '手工输入镜像地址...' });
     replaceOptions(imageSelect, options);
     var currentImage = deployment && deployment.image ? deployment.image : '';
+    var customInput = deployForm.elements.image_custom;
+    customInput.value = imageWithEditableTag(currentImage);
+    customInput.dataset.currentImage = currentImage;
     if (currentImage && Array.from(imageSelect.options).some(function (option) { return option.value === currentImage; })) {
       imageSelect.value = currentImage;
     } else if (currentImage) {
       imageSelect.value = '__custom__';
-      deployForm.elements.image_custom.value = currentImage;
     } else {
       imageSelect.value = options[0].value;
     }
@@ -654,7 +673,15 @@
     var custom = imageSelect.value === '__custom__';
     field.classList.toggle('hidden', !custom);
     input.required = custom;
-    if (custom) input.focus();
+    if (custom) {
+      var deployment = deploymentForSelection();
+      var currentImage = deployment && deployment.image ? deployment.image : '';
+      if (!input.value || input.dataset.currentImage !== currentImage) {
+        input.value = imageWithEditableTag(currentImage);
+        input.dataset.currentImage = currentImage;
+      }
+      window.requestAnimationFrame(function () { selectImageTag(input); });
+    }
   }
   function populateDeploymentDetails() {
     var deployment = deploymentForSelection();
