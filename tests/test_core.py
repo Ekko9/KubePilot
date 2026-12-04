@@ -211,7 +211,8 @@ def test_new_user_must_change_password_before_using_platform():
         db.add(admin)
         db.commit()
         created = create_user(UserCreate(
-            username="new-user", password="Initial9!Password", email="new@example.com",
+            username="new-user", display_name="New User", password="Initial9!Password",
+            email="new@example.com", phone="13800138000", role="operator",
         ), request, admin, db)
         user = db.get(User, created["id"])
         assert user.must_change_password is True
@@ -238,7 +239,10 @@ def test_strong_password_policy_applies_to_password_change_create_and_reset(pass
     with pytest.raises(ValidationError):
         ChangePasswordRequest(current_password="Current9!Password", new_password=password)
     with pytest.raises(ValidationError):
-        UserCreate(username="new-user", password=password, email="new@example.com")
+        UserCreate(
+            username="new-user", display_name="New User", password=password,
+            email="new@example.com", phone="13800138000", role="operator",
+        )
     with pytest.raises(ValidationError):
         UserUpdate(email="new@example.com", password=password)
 
@@ -304,7 +308,7 @@ def test_user_display_name_is_separate_from_login_username_and_audited():
         db.commit()
         result = create_user(UserCreate(
             username="liuzhi", display_name="刘志", password="Strong9!password",
-            email="liuzhi@example.com", role="operator",
+            email="liuzhi@example.com", phone="13800138000", role="operator",
         ), request, admin, db)
         assert result["username"] == "liuzhi"
         assert result["display_name"] == "刘志"
@@ -1082,7 +1086,7 @@ def test_node_disk_alert_and_mount_path_config():
 
 def test_user_payloads_support_personnel_management():
     created = UserCreate(
-        username="ops.user-01", password="Strong9!password", email="ops@example.com",
+        username="ops.user-01", display_name=" 运维用户 ", password="Strong9!password", email="ops@example.com",
         phone="+86 13800138000", role="tester",
     )
     updated = UserUpdate(
@@ -1092,6 +1096,7 @@ def test_user_payloads_support_personnel_management():
     reset = UserUpdate(email="ops@example.com", password="Strong9!password")
 
     assert created.username == "ops.user-01"
+    assert created.display_name == "运维用户"
     assert created.phone == "+86 13800138000"
     assert updated.phone == "021-12345678"
     assert updated.password is None
@@ -1101,8 +1106,23 @@ def test_user_payloads_support_personnel_management():
     assert updated.is_active is False
     with pytest.raises(ValidationError, match="phone"):
         UserCreate(
-            username="bad-phone", password="Strong9!password",
+            username="bad-phone", display_name="Bad Phone", role="operator", password="Strong9!password",
             email="bad@example.com", phone="not-a-phone",
+        )
+    with pytest.raises(ValidationError, match="phone"):
+        UserCreate(
+            username="missing-phone", display_name="Missing Phone",
+            password="Strong9!password", email="missing@example.com", phone="", role="operator",
+        )
+    with pytest.raises(ValidationError, match="display_name"):
+        UserCreate(
+            username="missing-name", display_name="   ", password="Strong9!password",
+            email="missing-name@example.com", phone="13800138000", role="operator",
+        )
+    with pytest.raises(ValidationError, match="email"):
+        UserCreate(
+            username="bad-email", display_name="Bad Email", password="Strong9!password",
+            email="not-an-email", phone="13800138000", role="operator",
         )
 
 

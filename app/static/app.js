@@ -3006,6 +3006,9 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     userForm.elements.role.disabled = false;
     userForm.elements.is_active.disabled = false;
     userForm.elements.password.required = true;
+    userForm.elements.username.required = true;
+    userForm.elements.email.required = true;
+    userForm.elements.phone.required = true;
     userForm.elements.is_active.checked = true;
     userForm.elements.role.value = 'operator';
     document.getElementById('user-modal-title').textContent = '新增人员';
@@ -3023,6 +3026,9 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     userForm.elements.email.value = user.email;
     userForm.elements.phone.value = user.phone || '';
     userForm.elements.password.required = false;
+    userForm.elements.username.required = false;
+    userForm.elements.email.required = true;
+    userForm.elements.phone.required = false;
     userForm.elements.password.value = '';
     userForm.elements.role.value = user.role || (user.is_admin ? 'admin' : 'operator');
     userForm.elements.is_active.checked = user.is_active;
@@ -3050,6 +3056,25 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
   userForm.addEventListener('submit', async function (event) {
     event.preventDefault();
     var data = new FormData(userForm);
+    var displayName = String(data.get('display_name') || '').trim();
+    var email = String(data.get('email') || '').trim();
+    var phone = String(data.get('phone') || '').trim();
+    var emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var phonePattern = /^\+?[0-9][0-9() -]*[0-9]$/;
+    if (!displayName || (!editingUserId && !String(data.get('username') || '').trim()) || (!editingUserId && !String(data.get('role') || '').trim()) || !email || (!editingUserId && !phone)) {
+      toast('新增人员的中文名、用户名、角色、邮箱和手机号均为必填项', true);
+      return;
+    }
+    if (!emailPattern.test(email)) {
+      toast('请输入有效邮箱，例如 user@example.com', true);
+      userForm.elements.email.focus();
+      return;
+    }
+    if (phone && (phone.length < 7 || phone.length > 20 || !phonePattern.test(phone))) {
+      toast('请输入有效手机号，7–20 位数字，可包含 +、空格、括号或连字符', true);
+      userForm.elements.phone.focus();
+      return;
+    }
     var password = String(data.get('password') || '');
     if (password) {
       var policyError = passwordPolicyError(password);
@@ -3060,9 +3085,9 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       }
     }
     var payload = {
-      display_name: String(data.get('display_name') || '').trim(),
-      email: data.get('email'),
-      phone: String(data.get('phone') || '').trim(),
+      display_name: displayName,
+      email: email,
+      phone: phone,
       role: data.get('role') || 'operator',
       is_active: data.get('is_active') === 'on',
     };

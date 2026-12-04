@@ -238,11 +238,19 @@ class ChannelCreate(BaseModel):
 
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
-    display_name: str = Field(default="", max_length=120)
+    display_name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     email: EmailStr
-    phone: str = Field(default="", max_length=40, pattern=r"^[0-9+() -]*$")
-    role: Literal["tester", "developer", "operator", "admin"] = "operator"
+    phone: str = Field(min_length=7, max_length=20, pattern=r"^\+?[0-9][0-9() -]*[0-9]$")
+    role: Literal["tester", "developer", "operator", "admin"]
+
+    @field_validator("display_name")
+    @classmethod
+    def validate_display_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("中文名/显示名不能为空")
+        return value
 
     @field_validator("password")
     @classmethod

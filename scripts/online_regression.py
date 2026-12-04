@@ -203,14 +203,14 @@ def main() -> int:
     try:
         user = request("POST", "/api/users", {
             "username": f"regression-{SUFFIX}", "password": "Regression123!",
-            "display_name": "回归测试用户",
+            "display_name": "回归测试用户", "phone": "13800138000",
             "email": f"regression-{SUFFIX}@example.com", "role": "operator",
         })
         user_id = user["id"]
         CREATED["users"].append(user_id)
         updated_user = request("PUT", f"/api/users/{user_id}", {
-            "email": f"updated-{SUFFIX}@example.com", "password": None,
-            "is_admin": False, "is_active": True,
+            "display_name": "回归测试用户已更新", "email": f"updated-{SUFFIX}@example.com",
+            "phone": "13900139000", "password": None, "role": "operator", "is_active": True,
         })
         check("user create, edit and list", lambda: {
             "id": user_id, "email": updated_user["email"],
