@@ -1762,15 +1762,16 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     node_cpu_percent: '节点 CPU %',
     node_memory_percent: '节点内存 %',
     node_disk_percent: '节点磁盘 %',
+    node_not_ready: '节点非 Ready',
     pod_restarts: 'Pod 重启次数',
     pod_not_running: 'Pod 异常状态',
   };
-  ['rule-form', 'rule-template-form'].forEach(function (formId) {
-    var metricSelect = document.getElementById(formId).elements.metric;
-    if (metricSelect && !Array.from(metricSelect.options).some(function (option) { return option.value === 'node_disk_percent'; })) {
-      metricSelect.add(new Option('节点磁盘 %', 'node_disk_percent'));
-    }
-  });
+  function isStateMetric(metric) {
+    return metric === 'pod_not_running' || metric === 'node_not_ready';
+  }
+  function isNodeMetric(metric) {
+    return metric.indexOf('node_') === 0;
+  }
   var channelTypeLabels = {
     email: '邮件',
     feishu: '飞书',
@@ -1813,7 +1814,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
               esc(x.name) +
               '</strong><small>' +
               esc(metricLabels[x.metric] || x.metric) + ' ' +
-              (x.metric === 'pod_not_running' ? '检测异常状态' : esc(x.operator) + ' ' + x.threshold) +
+              (isStateMetric(x.metric) ? '检测异常状态' : esc(x.operator) + ' ' + x.threshold) +
               ' · ' +
               x.duration_seconds +
               '秒 · ' +
@@ -1946,7 +1947,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     threshold.disabled = false;
     durationLabel.textContent = '持续秒数';
     hint.textContent = '';
-    namespaceField.classList.toggle('hidden', metric === 'node_cpu_percent' || metric === 'node_memory_percent' || metric === 'node_disk_percent');
+    namespaceField.classList.toggle('hidden', isNodeMetric(metric));
     if (metric === 'pod_restarts') {
       operator.value = '>=';
       operator.disabled = true;
@@ -1954,7 +1955,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       threshold.min = '1';
       if (resetValue) threshold.value = '1';
       hint.textContent = '当 Pod 累计重启次数达到或超过该整数，并持续指定时间后告警。';
-    } else if (metric === 'pod_not_running') {
+    } else if (isStateMetric(metric)) {
       operator.value = '==';
       threshold.value = '1';
       operator.disabled = true;
@@ -1962,8 +1963,10 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       operatorField.classList.add('hidden');
       thresholdField.classList.add('hidden');
       durationLabel.textContent = '异常持续秒数';
-      hint.textContent = '无需设置数值阈值；检测非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪。事件会显示具体命名空间、Pod、节点、容器和异常原因；已成功完成的 Job Pod 自动忽略。';
-    } else if (metric === 'node_cpu_percent' || metric === 'node_memory_percent' || metric === 'node_disk_percent') {
+      hint.textContent = metric === 'node_not_ready'
+        ? '无需设置数值阈值；Ready 非 True、Ready 缺失、节点删除中，或 NetworkUnavailable、MemoryPressure、DiskPressure、PIDPressure、OutOfDisk 等 Condition 异常并持续指定时间后告警。'
+        : '无需设置数值阈值；检测非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪。事件会显示具体命名空间、Pod、节点、容器和异常原因；已成功完成的 Job Pod 自动忽略。';
+    } else if (isNodeMetric(metric)) {
       ruleForm.elements.namespace.value = '_cluster';
       hint.textContent = metric === 'node_disk_percent'
         ? '节点磁盘按已配置的挂载目录采集；目标匹配填写 节点名:/挂载目录 或 *。'
@@ -2021,12 +2024,12 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       var p = {
         name: f.get('name'),
         metric: metric,
-        operator: metric === 'pod_not_running' ? '==' : metric === 'pod_restarts' ? '>=' : f.get('operator'),
-        threshold: metric === 'pod_not_running' ? 1 : Number(f.get('threshold')),
+        operator: isStateMetric(metric) ? '==' : metric === 'pod_restarts' ? '>=' : f.get('operator'),
+        threshold: isStateMetric(metric) ? 1 : Number(f.get('threshold')),
         duration_seconds: Number(f.get('duration_seconds')),
         repeat_interval_minutes: Number(f.get('repeat_interval_minutes')),
         severity: f.get('severity'),
-        namespace: metric === 'node_cpu_percent' || metric === 'node_memory_percent' || metric === 'node_disk_percent' ? '_cluster' : f.get('namespace'),
+        namespace: isNodeMetric(metric) ? '_cluster' : f.get('namespace'),
         target_pattern: f.get('target_pattern'),
         template_id: Number(f.get('template_id')),
         channel_ids: ids,
@@ -2060,7 +2063,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
             esc(severityLabels[item.severity] || item.severity) + '</span></div><p>' +
             esc(item.description || '通用告警模板') + '</p><div class="tags"><span class="tag">' +
             esc(metricLabels[item.metric] || item.metric) + '</span><span class="tag">' +
-            (item.metric === 'pod_not_running' ? '检测异常状态' : esc(item.operator) + ' ' + item.threshold) + '</span><span class="tag">持续 ' +
+            (isStateMetric(item.metric) ? '检测异常状态' : esc(item.operator) + ' ' + item.threshold) + '</span><span class="tag">持续 ' +
             item.duration_seconds + ' 秒</span><span class="tag">' +
             (item.repeat_interval_minutes === 0 ? '仅通知一次' : '每 ' + item.repeat_interval_minutes + ' 分钟重复') +
             '</span></div></div><div class="actions rule-template-actions"><button class="action-success" onclick="kpApplyRuleTemplate(' +
@@ -2096,22 +2099,20 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     node_cpu: { name: '节点 CPU 高负载', description: '节点 CPU 使用率持续过高', metric: 'node_cpu_percent', threshold: 80, duration_seconds: 300, repeat_interval_minutes: 30, severity: 'warning', target_pattern: '*' },
     node_memory: { name: '节点内存高负载', description: '节点内存使用率持续过高', metric: 'node_memory_percent', threshold: 85, duration_seconds: 300, repeat_interval_minutes: 30, severity: 'warning', target_pattern: '*' },
     node_disk: { name: '节点磁盘高使用率', description: '节点挂载目录使用率持续过高', metric: 'node_disk_percent', threshold: 85, duration_seconds: 300, repeat_interval_minutes: 30, severity: 'warning', target_pattern: '*:/' },
+    node_not_ready: { name: '节点健康异常', description: 'Ready 非 True、压力/网络 Condition 异常或节点删除中', metric: 'node_not_ready', threshold: 1, duration_seconds: 120, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
     pod_restarts: { name: 'Pod 频繁重启', description: 'Pod 累计重启次数达到阈值', metric: 'pod_restarts', threshold: 3, duration_seconds: 60, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
     pod_not_running: { name: 'Pod 异常状态', description: '检测非 Running、容器等待/异常终止和 Running 但未就绪；已成功完成的 Job Pod 自动忽略', metric: 'pod_not_running', threshold: 1, duration_seconds: 120, repeat_interval_minutes: 30, severity: 'critical', target_pattern: '*' },
   };
   var ruleTemplateForm = document.getElementById('rule-template-form');
-  if (!Array.from(ruleTemplateForm.elements.preset.options).some(function (option) { return option.value === 'node_disk'; })) {
-    ruleTemplateForm.elements.preset.add(new Option('节点磁盘高使用率', 'node_disk'));
-  }
   function updateRuleTemplateMetricFields(resetValue) {
     var metric = ruleTemplateForm.elements.metric.value;
     var threshold = ruleTemplateForm.elements.threshold;
     var thresholdField = document.getElementById('rule-template-threshold-field');
     var durationLabel = document.getElementById('rule-template-duration-label');
-    thresholdField.classList.toggle('hidden', metric === 'pod_not_running');
-    threshold.disabled = metric === 'pod_not_running';
-    durationLabel.textContent = metric === 'pod_not_running' ? '异常持续秒数' : '持续秒数';
-    if (metric === 'pod_not_running') {
+    thresholdField.classList.toggle('hidden', isStateMetric(metric));
+    threshold.disabled = isStateMetric(metric);
+    durationLabel.textContent = isStateMetric(metric) ? '异常持续秒数' : '持续秒数';
+    if (isStateMetric(metric)) {
       threshold.value = '1';
     } else if (metric === 'pod_restarts') {
       threshold.min = '1';
@@ -2129,12 +2130,13 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     Object.keys(item).forEach(function (key) { ruleTemplateForm.elements[key].value = item[key]; });
     document.getElementById('rule-template-preview').textContent =
       '指标：' + (metricLabels[item.metric] || item.metric) + '\n' +
-      '条件：' + (item.metric === 'pod_not_running' ? '检测 Pod 异常状态（系统固定阈值，无需填写）' : (item.metric === 'pod_restarts' ? '>=' : '>') + ' ' + item.threshold) + '\n' +
+      '条件：' + (isStateMetric(item.metric) ? '检测' + (item.metric === 'node_not_ready' ? '节点非 Ready' : ' Pod 异常状态') + '（系统固定阈值，无需填写）' : (item.metric === 'pod_restarts' ? '>=' : '>') + ' ' + item.threshold) + '\n' +
       '持续时间：' + item.duration_seconds + ' 秒\n' +
       '重复通知：' + (item.repeat_interval_minutes === 0 ? '仅通知一次' : '每 ' + item.repeat_interval_minutes + ' 分钟') + '\n' +
       '告警级别：' + (severityLabels[item.severity] || item.severity) + '\n' +
       '目标匹配：' + item.target_pattern +
-      (item.metric === 'pod_not_running' ? '\n范围：非 Running、等待/异常终止、镜像拉取失败、Running 但未就绪\n说明：已成功完成的 Job Pod 自动忽略' : '');
+      (item.metric === 'pod_not_running' ? '\n范围：非 Running、等待/异常终止、镜像拉取失败、Running 但未就绪\n说明：已成功完成的 Job Pod 自动忽略' : '') +
+      (item.metric === 'node_not_ready' ? '\n范围：Ready 非 True、Ready 缺失、删除中、NetworkUnavailable、MemoryPressure、DiskPressure、PIDPressure、OutOfDisk\n说明：节点健康恢复后告警自动恢复，Unschedulable 只展示不触发' : '');
     updateRuleTemplateMetricFields(false);
   }
   function prepareRuleTemplateModal() {
@@ -2164,8 +2166,8 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       name: data.get('name'),
       description: data.get('description'),
       metric: metric,
-      operator: metric === 'pod_not_running' ? '==' : metric === 'pod_restarts' ? '>=' : '>',
-      threshold: metric === 'pod_not_running' ? 1 : Number(data.get('threshold')),
+      operator: isStateMetric(metric) ? '==' : metric === 'pod_restarts' ? '>=' : '>',
+      threshold: isStateMetric(metric) ? 1 : Number(data.get('threshold')),
       duration_seconds: Number(data.get('duration_seconds')),
       repeat_interval_minutes: Number(data.get('repeat_interval_minutes')),
       severity: data.get('severity'),

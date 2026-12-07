@@ -180,7 +180,8 @@ class AlertRuleCreate(BaseModel):
     name: str
     metric: Literal[
         "pod_cpu_percent", "pod_memory_percent", "node_cpu_percent",
-        "node_memory_percent", "node_disk_percent", "pod_restarts", "pod_not_running"
+        "node_memory_percent", "node_disk_percent", "node_not_ready",
+        "pod_restarts", "pod_not_running"
     ]
     operator: Literal[">", ">=", "<", "<=", "=="] = ">"
     threshold: float
@@ -198,12 +199,12 @@ class AlertRuleCreate(BaseModel):
         self.channel_ids = sorted(set(self.channel_ids))
         if any(channel_id <= 0 for channel_id in self.channel_ids):
             raise ValueError("通知渠道 ID 必须为正整数")
-        if self.metric == "pod_not_running":
+        if self.metric in {"pod_not_running", "node_not_ready"}:
             self.operator = "=="
             self.threshold = 1
-        elif self.metric in {"node_cpu_percent", "node_memory_percent", "node_disk_percent"}:
+        if self.metric.startswith("node_"):
             self.namespace = "_cluster"
-        elif self.metric == "pod_restarts":
+        if self.metric == "pod_restarts":
             self.operator = ">="
             if self.threshold < 1 or not self.threshold.is_integer():
                 raise ValueError("Pod 重启次数阈值必须是大于等于 1 的整数")
@@ -281,7 +282,8 @@ class AlertRuleTemplateCreate(BaseModel):
     description: str = Field(default="", max_length=500)
     metric: Literal[
         "pod_cpu_percent", "pod_memory_percent", "node_cpu_percent",
-        "node_memory_percent", "node_disk_percent", "pod_restarts", "pod_not_running"
+        "node_memory_percent", "node_disk_percent", "node_not_ready",
+        "pod_restarts", "pod_not_running"
     ]
     operator: Literal[">", ">=", "<", "<=", "=="] = ">"
     threshold: float = 80
@@ -293,12 +295,12 @@ class AlertRuleTemplateCreate(BaseModel):
 
     @model_validator(mode="after")
     def normalize_metric_template(self):
-        if self.metric == "pod_not_running":
+        if self.metric in {"pod_not_running", "node_not_ready"}:
             self.operator = "=="
             self.threshold = 1
-        elif self.metric in {"node_cpu_percent", "node_memory_percent", "node_disk_percent"}:
+        if self.metric.startswith("node_"):
             self.namespace = "_cluster"
-        elif self.metric == "pod_restarts":
+        if self.metric == "pod_restarts":
             self.operator = ">="
             if self.threshold < 1 or not self.threshold.is_integer():
                 raise ValueError("Pod 重启次数阈值必须是大于等于 1 的整数")

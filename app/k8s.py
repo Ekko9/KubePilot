@@ -17,6 +17,14 @@ from .schemas import BuildRequest, DeployRequest
 
 settings = get_settings()
 
+NODE_PROBLEM_CONDITIONS = {
+    "NetworkUnavailable",
+    "MemoryPressure",
+    "DiskPressure",
+    "PIDPressure",
+    "OutOfDisk",
+}
+
 EDITABLE_RESOURCE_TYPES = {
     ("v1", "Pod"),
     ("apps/v1", "Deployment"),
@@ -447,10 +455,34 @@ class KubernetesService:
                 mem_used = float(agent_metrics.get("memory_used") or 0)
                 mem_total = float(agent_metrics.get("memory_total") or mem_total)
                 cpu_used = cpu_total * cpu_percent / 100 if cpu_total else 0
-            ready = next((c.status for c in node.status.conditions or [] if c.type == "Ready"), "Unknown")
+            ready_condition = next(
+                (condition for condition in node.status.conditions or [] if condition.type == "Ready"),
+                None,
+            )
+            ready = ready_condition.status if ready_condition else "Unknown"
+            condition_issues = []
+            for condition in node.status.conditions or []:
+                if condition.type not in NODE_PROBLEM_CONDITIONS or condition.status == "False":
+                    continue
+                condition_issues.append({
+                    "type": condition.type,
+                    "status": condition.status or "Unknown",
+                    "reason": getattr(condition, "reason", "") or "",
+                    "message": getattr(condition, "message", "") or "",
+                })
+            deletion_timestamp = getattr(node.metadata, "deletion_timestamp", None)
+            node_health_abnormal = (
+                ready != "True" or bool(condition_issues) or deletion_timestamp is not None
+            )
             result.append({
                 "name": name,
                 "ready": ready,
+                "ready_reason": getattr(ready_condition, "reason", "") or "",
+                "ready_message": getattr(ready_condition, "message", "") or "",
+                "condition_issues": condition_issues,
+                "node_health_abnormal": node_health_abnormal,
+                "deleting": deletion_timestamp is not None,
+                "unschedulable": bool(getattr(node.spec, "unschedulable", False)),
                 "cpu_capacity": cpu_total,
                 "cpu_used": cpu_used,
                 "cpu_percent": round(cpu_percent if agent_fresh else (cpu_used / cpu_total * 100 if cpu_total else 0), 2),

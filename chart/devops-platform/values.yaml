@@ -49,6 +49,7 @@ app:
 
 diskMonitor:
   enabled: true
+  imagePullPolicy: IfNotPresent
   updateStrategy:
     maxUnavailable: 25%
   paths:

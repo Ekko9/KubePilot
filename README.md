@@ -239,6 +239,7 @@ ingress:
 | `app.pollIntervalSeconds` | `30` | 监控/告警轮询间隔 |
 | `app.corsOrigins` | `*` | CORS 来源，生产应收敛 |
 | `diskMonitor.enabled` | `true` | 节点监控 DaemonSet 开关 |
+| `diskMonitor.imagePullPolicy` | `IfNotPresent` | 节点监控镜像拉取策略；与平台镜像策略分开，避免 Harbor 临时不可达时影响已有监控 |
 | `diskMonitor.updateStrategy.maxUnavailable` | `25%` | 节点监控滚动升级时允许同时不可用的最大比例 |
 | `diskMonitor.paths` | `/` | 节点磁盘采集路径 |
 | `kaniko.image` | Kaniko v1.24 | 镜像构建器 |
@@ -279,7 +280,7 @@ ingress:
 
 节点 DaemonSet 读取宿主机 `/proc` 和挂载路径，直接采集 CPU、内存和磁盘，不依赖 metrics-server。使用者可在服务器监控页面维护挂载目录。
 
-告警支持 Pod/节点 CPU、内存、磁盘、Pod 重启和状态等指标。节点规则不关联命名空间；Pod 异常状态可识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，事件和通知会给出命名空间、Pod、节点、容器及异常原因，并排除 Job 正常完成的 Succeeded/Completed Pod。该指标阈值由系统固定，无需手工填写，只需设置异常持续时间。持续告警按 `repeat_interval_minutes` 重复通知。
+告警支持 Pod/节点 CPU、内存、磁盘、节点健康、Pod 重启和状态等指标。节点规则不关联命名空间；节点健康规则可识别 Ready 非 True、Ready 缺失、节点删除中，以及 NetworkUnavailable、MemoryPressure、DiskPressure、PIDPressure、OutOfDisk 等异常 Condition，Unschedulable 只作为上下文展示；Pod 异常状态可识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，事件和通知会给出命名空间、Pod、节点、容器及异常原因，并排除 Job 正常完成的 Succeeded/Completed Pod。状态类指标阈值由系统固定，无需手工填写，只需设置异常持续时间。持续告警按 `repeat_interval_minutes` 重复通知。
 
 通知支持邮件、飞书、钉钉、企业微信和电话网关。邮件收件人、电话号码均可按界面提示使用逗号、分号或换行分隔。推荐配置顺序：人员 → 通知模板 → 通知渠道 → 规则模板 → 告警规则/订阅 → 测试发送。
 

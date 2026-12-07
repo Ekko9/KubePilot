@@ -698,6 +698,30 @@ def test_node_alerts_are_cluster_scoped_and_times_are_displayed_in_local_timezon
     assert format_event_time(datetime(2026, 11, 18, 6, 47, 49)) == "2026-11-18 14:47:49"
 
 
+def test_node_health_alert_covers_pressure_conditions_and_details(monkeypatch):
+    monkeypatch.setattr(alerting.k8s, "list_pods", lambda: [])
+    monkeypatch.setattr(alerting.k8s, "list_nodes", lambda: [{
+        "name": "worker-01", "ready": "True", "ready_reason": "KubeletReady",
+        "ready_message": "kubelet is posting ready status",
+        "condition_issues": [{
+            "type": "MemoryPressure", "status": "True",
+            "reason": "KubeletHasInsufficientMemory", "message": "memory is low",
+        }],
+        "node_health_abnormal": True, "deleting": False, "unschedulable": True,
+        "cpu_percent": 1.0, "memory_percent": 2.0, "disk_mounts": [],
+    }])
+
+    point = next(point for point in AlertEngine().collect() if point["metric"] == "node_not_ready")
+    assert point["value"] == 1.0
+    assert point["details"]["condition_issues"][0]["type"] == "MemoryPressure"
+
+    rule = AlertRule(name="节点健康", metric="node_not_ready", operator="==", threshold=1)
+    message = alert_message(rule, point)
+    assert "节点状态: True" in message
+    assert "异常条件: MemoryPressure=True" in message
+    assert "调度状态: 已禁止" in message
+
+
 def test_manual_incidents_are_not_auto_resolved(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
@@ -1072,12 +1096,19 @@ def test_special_alert_metrics_are_normalized():
     not_running = AlertRuleCreate(
         name="pod down", metric="pod_not_running", operator=">", threshold=99,
     )
+    node_not_ready = AlertRuleCreate(
+        name="node health", metric="node_not_ready", operator=">", threshold=99,
+        namespace="production",
+    )
 
     assert restarts.operator == ">="
     assert restarts.threshold == 3
     assert restarts.channel_ids == [1, 2]
     assert not_running.operator == "=="
     assert not_running.threshold == 1
+    assert node_not_ready.operator == "=="
+    assert node_not_ready.threshold == 1
+    assert node_not_ready.namespace == "_cluster"
 
 
 def test_node_alert_rules_do_not_use_a_namespace():

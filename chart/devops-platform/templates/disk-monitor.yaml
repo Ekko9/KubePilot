@@ -52,7 +52,7 @@ spec:
       containers:
         - name: monitor
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          imagePullPolicy: {{ .Values.diskMonitor.imagePullPolicy }}
           command: ["python", "-m", "app.disk_agent"]
           env:
             - name: NODE_NAME

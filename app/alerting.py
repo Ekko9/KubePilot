@@ -78,6 +78,22 @@ def alert_message(rule: AlertRule, point: dict) -> str:
             lines.append(f"异常项: {', '.join(details['issues'])}")
         if details.get("message"):
             lines.append(f"异常详情: {str(details['message'])[:500]}")
+    elif point["kind"] == "Node" and rule.metric == "node_not_ready":
+        lines.append(f"节点状态: {details.get('ready') or 'Unknown'}")
+        if details.get("condition_issues"):
+            condition_text = ", ".join(
+                f"{item.get('type')}={item.get('status')}"
+                for item in details["condition_issues"]
+            )
+            lines.append(f"异常条件: {condition_text}")
+        if details.get("reason"):
+            lines.append(f"异常原因: {details['reason']}")
+        if details.get("message"):
+            lines.append(f"异常详情: {str(details['message'])[:500]}")
+        if details.get("deleting"):
+            lines.append("节点状态: 删除中")
+        if details.get("unschedulable"):
+            lines.append("调度状态: 已禁止（cordoned）")
     return "\n".join(lines)
 
 
@@ -116,9 +132,26 @@ class AlertEngine:
                 })
         for node in k8s.list_nodes():
             base = {"namespace": "_cluster", "target": node["name"], "kind": "Node"}
+            node_details = {
+                "ready": node.get("ready") or "Unknown",
+                "reason": node.get("ready_reason", ""),
+                "message": node.get("ready_message", ""),
+                "condition_issues": node.get("condition_issues", []),
+                "deleting": bool(node.get("deleting", False)),
+                "unschedulable": bool(node.get("unschedulable", False)),
+            }
             points.extend([
                 {**base, "metric": "node_cpu_percent", "value": node["cpu_percent"]},
                 {**base, "metric": "node_memory_percent", "value": node["memory_percent"]},
+                {
+                    **base,
+                    "metric": "node_not_ready",
+                    "value": 1.0 if node.get(
+                        "node_health_abnormal",
+                        node.get("ready") != "True",
+                    ) else 0.0,
+                    "details": node_details,
+                },
             ])
             for disk in node.get("disk_mounts", []):
                 mount_path = disk.get("path")

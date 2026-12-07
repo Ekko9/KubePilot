@@ -191,7 +191,9 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - 数值指标使用比较符和阈值；状态类指标使用专用逻辑。
 - `duration_seconds` 要求异常持续一段时间再触发，过滤瞬时波动。
 - `repeat_interval_minutes` 控制持续告警重复发送。
-- Pod/工作负载规则可关联 namespace；节点 CPU、内存、磁盘不显示无意义的 namespace。
+- Pod/工作负载规则可关联 namespace；节点 CPU、内存、磁盘和节点健康规则不显示无意义的 namespace。
+- 节点健康规则（`node_not_ready`）覆盖 Ready 非 `True`、Ready 条件缺失、节点删除中，以及 `NetworkUnavailable`、`MemoryPressure`、`DiskPressure`、`PIDPressure`、`OutOfDisk` 等异常 Condition；`Unschedulable` 作为上下文展示，不单独触发故障。
+- 平台镜像和节点监控 DaemonSet 使用独立的镜像拉取策略；平台升级可按需使用 `Always` 拉取新镜像，监控默认 `IfNotPresent`，避免单个节点临时无法访问 Registry 时影响已运行的监控实例。
 - Pod 异常状态识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，阈值由系统固定为 1，界面无需填写。
 - Pod 异常事件和通知包含命名空间、Pod 名、节点、阶段、容器异常项、原因和详情；Job 正常完成的 Succeeded/Completed Pod 自动排除。
 - 可直接关联多个渠道，也可通过订阅关联人员和渠道。
