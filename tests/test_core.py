@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.orm import Session
 
+import app.db as database
 from app.db import Base
 from app.k8s import KubernetesService, parse_cpu, parse_memory, pod_health_details
 from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, login, manifest_diff_rows, notification_records, on_call_shifts, unlock_user, update_alert_subscription, update_incident, update_on_call_shift, user_lock_state, validate_resource_read_access
@@ -45,6 +46,34 @@ def test_init_sql_covers_all_model_tables_and_columns():
         sql_columns = set(re.findall(r"^\s+`([^`]+)`\s", match.group(1), re.MULTILINE))
         missing = set(table.columns.keys()) - sql_columns
         assert not missing, f"sql/init.sql 表 {table.name} 缺少字段: {sorted(missing)}"
+
+
+def test_existing_database_migration_adds_login_lock_fields(monkeypatch):
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, username VARCHAR(80), "
+            "password_hash VARCHAR(255), email VARCHAR(255), is_admin BOOLEAN DEFAULT FALSE)"
+        ))
+        connection.execute(text(
+            "INSERT INTO users (id, username, password_hash, email, is_admin) "
+            "VALUES (1, 'legacy-user', 'hash', 'legacy@example.com', FALSE)"
+        ))
+    monkeypatch.setattr(database, "engine", engine)
+
+    database.ensure_schema_upgrades()
+
+    columns = {column["name"] for column in inspect(engine).get_columns("users")}
+    assert {"failed_login_attempts", "locked_until", "is_permanently_locked"} <= columns
+    with engine.connect() as connection:
+        migrated = connection.execute(text(
+            "SELECT display_name, failed_login_attempts, locked_until, is_permanently_locked "
+            "FROM users WHERE username = 'legacy-user'"
+        )).one()
+    assert migrated.display_name == "legacy-user"
+    assert migrated.failed_login_attempts == 0
+    assert migrated.locked_until is None
+    assert migrated.is_permanently_locked == 0
 
 
 def test_login_template_does_not_duplicate_version_prefix():

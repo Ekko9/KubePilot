@@ -177,7 +177,27 @@ def main() -> int:
                 break
             time.sleep(2)
         assert pods, "release smoke running pod missing"
-        logs = request("GET", f"/api/pods/{TEST_NAMESPACE}/{pods[0]['name']}/logs?tail_lines=20")
+        logs = None
+        last_log_error = None
+        for _ in range(10):
+            current_pods = [
+                item for item in request("GET", "/api/pods")
+                if item["namespace"] == TEST_NAMESPACE and item["phase"] == "Running"
+                and str(item.get("ready", "")).startswith("1/")
+            ]
+            if not current_pods:
+                time.sleep(2)
+                continue
+            try:
+                logs = request("GET", f"/api/pods/{TEST_NAMESPACE}/{current_pods[0]['name']}/logs?tail_lines=20")
+                break
+            except AssertionError as exc:
+                if "HTTP 404" not in str(exc):
+                    raise
+                last_log_error = exc
+                time.sleep(2)
+        if logs is None:
+            raise AssertionError(f"pod logs were not available after restart: {last_log_error}")
         assert "logs" in logs
         return {"upgrade_execution": run["execution_id"], "rollback_execution": rollback_execution}
 
