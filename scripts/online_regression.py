@@ -57,6 +57,20 @@ def request(method: str, path: str, body=None, expected=(200, 201)):
         raise AssertionError(f"{method} {path}: HTTP {exc.code} {detail}") from exc
 
 
+def request_error(method: str, path: str, body, expected_status: int) -> dict:
+    data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        BASE_URL + path, data=data, headers={"Content-Type": "application/json"}, method=method,
+    )
+    try:
+        urllib.request.urlopen(req, timeout=60)
+    except urllib.error.HTTPError as exc:
+        payload = json.loads(exc.read().decode("utf-8", "replace"))
+        assert exc.code == expected_status, payload
+        return payload
+    raise AssertionError(f"{method} {path}: expected HTTP {expected_status}")
+
+
 def check(name: str, callback):
     started = time.monotonic()
     try:
@@ -208,6 +222,29 @@ def main() -> int:
         })
         user_id = user["id"]
         CREATED["users"].append(user_id)
+        for _ in range(2):
+            failed = request_error("POST", "/api/auth/login", {
+                "username": user["username"], "password": "Wrong9!Password",
+            }, 401)
+            assert "用户名或密码错误" in failed["detail"]
+        third = request_error("POST", "/api/auth/login", {
+            "username": user["username"], "password": "Wrong9!Password",
+        }, 401)
+        assert "锁定 30 分钟" in third["detail"]
+        locked = request_error("POST", "/api/auth/login", {
+            "username": user["username"], "password": "Regression123!",
+        }, 423)
+        assert "临时锁定" in locked["detail"]
+        unlocked = request("POST", f"/api/users/{user_id}/unlock", {})
+        assert unlocked["login_lock_state"] == "normal"
+        assert unlocked["failed_login_attempts"] == 0
+        relogin = request("POST", "/api/auth/login", {
+            "username": user["username"], "password": "Regression123!",
+        })
+        assert relogin["username"] == user["username"]
+        check("login failure lockout and administrator unlock", lambda: {
+            "user_id": user_id, "lock_state": unlocked["login_lock_state"],
+        })
         updated_user = request("PUT", f"/api/users/{user_id}", {
             "display_name": "回归测试用户已更新", "email": f"updated-{SUFFIX}@example.com",
             "phone": "13900139000", "password": None, "role": "operator", "is_active": True,

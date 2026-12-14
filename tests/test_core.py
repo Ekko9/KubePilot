@@ -4,7 +4,7 @@ import re
 from app import alerting
 from app.alerting import AlertEngine, alert_message, alert_target, compare, format_event_time, is_completed_job_pod, notification_due
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 
 from app.db import Base
 from app.k8s import KubernetesService, parse_cpu, parse_memory, pod_health_details
-from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, manifest_diff_rows, notification_records, on_call_shifts, update_alert_subscription, update_incident, update_on_call_shift, validate_resource_read_access
+from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, login, manifest_diff_rows, notification_records, on_call_shifts, unlock_user, update_alert_subscription, update_incident, update_on_call_shift, user_lock_state, validate_resource_read_access
 from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
 from app.notifications import apply_notification_template, render_channel_message, split_recipients
-from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
+from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
 from app.permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, effective_menu_permissions
 from app.security import get_current_user, hash_password, require_admin, verify_password
 
@@ -95,6 +95,61 @@ def test_login_form_does_not_prepopulate_credentials_and_logout_clears_fields():
     assert 'id="login-username" value="admin"' not in template
     assert "function clearLoginForm()" in javascript
     assert "document.getElementById('login-password').value = '';" in javascript
+    assert 'id="login-feedback"' in template
+    assert "连续失败 3 次锁定 30 分钟" in template
+
+
+def test_login_failure_lock_escalation_and_admin_unlock():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    request = Request({"type": "http", "method": "POST", "path": "/api/auth/login", "headers": [], "client": ("127.0.0.1", 1234)})
+    with Session(engine) as db:
+        user = User(
+            username="locked-user", display_name="锁定测试用户",
+            password_hash=hash_password("Correct9!Password"), email="locked@example.com",
+            phone="13800138000", role="operator", is_active=True,
+            must_change_password=False,
+        )
+        admin = User(
+            username="admin", display_name="系统管理员", password_hash="hash",
+            email="admin@example.com", role="admin", is_admin=True,
+            is_active=True, must_change_password=False,
+        )
+        db.add_all([user, admin])
+        db.commit()
+
+        for expected_attempt in (1, 2):
+            with pytest.raises(HTTPException, match="用户名或密码错误"):
+                login(LoginRequest(username=user.username, password="Wrong9!Password"), request, db)
+            assert user.failed_login_attempts == expected_attempt
+            assert user_lock_state(user) == "normal"
+
+        with pytest.raises(HTTPException, match="锁定 30 分钟"):
+            login(LoginRequest(username=user.username, password="Wrong9!Password"), request, db)
+        assert user.failed_login_attempts == 3
+        assert user_lock_state(user) == "temporary"
+
+        user.locked_until = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=1)
+        db.commit()
+        with pytest.raises(HTTPException, match="锁定 1 小时"):
+            login(LoginRequest(username=user.username, password="Wrong9!Password"), request, db)
+        assert user.failed_login_attempts == 4
+
+        user.locked_until = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=1)
+        db.commit()
+        with pytest.raises(HTTPException, match="联系管理员恢复账号"):
+            login(LoginRequest(username=user.username, password="Wrong9!Password"), request, db)
+        assert user.failed_login_attempts == 5
+        assert user_lock_state(user) == "permanent"
+
+        recovered = unlock_user(user.id, request, admin, db)
+        assert recovered["login_lock_state"] == "normal"
+        assert recovered["failed_login_attempts"] == 0
+        assert db.scalar(select(AuditLog).where(AuditLog.action == "user.unlock")) is not None
+
+        result = login(LoginRequest(username=user.username, password="Correct9!Password"), request, db)
+        assert result.username == user.username
+        assert user.failed_login_attempts == 0
 
 
 def test_audit_logs_do_not_collect_or_display_source_ip():

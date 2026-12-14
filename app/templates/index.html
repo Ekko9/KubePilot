@@ -32,9 +32,11 @@
       <form id="login-form" class="login-card" autocomplete="off">
         <div class="login-mobile-brand"><span class="brand-mark">KP</span><strong>KubePilot</strong></div>
         <div class="login-heading"><span>欢迎回来</span><h2>登录管理平台</h2><p>使用平台账号进入 Kubernetes 控制台</p></div>
-        <label>用户名<input id="login-username" autocomplete="off" placeholder="请输入用户名"></label>
-        <label>密码<input id="login-password" type="password" autocomplete="new-password" placeholder="请输入密码"></label>
-        <button type="submit">登录平台 <span>→</span></button>
+        <label>用户名<input id="login-username" autocomplete="off" required placeholder="请输入用户名"></label>
+        <label>密码<input id="login-password" type="password" autocomplete="new-password" required placeholder="请输入密码"></label>
+        <div id="login-feedback" class="login-feedback" role="alert" aria-live="polite"></div>
+        <button id="login-submit" type="submit">登录平台 <span>→</span></button>
+        <p class="login-security-note">连续失败 3 次锁定 30 分钟，第 4 次失败锁定 1 小时，第 5 次失败需管理员恢复。</p>
         <div class="login-meta"><span>安全连接</span><small>{{ version }}</small></div>
       </form>
     </div>

@@ -51,6 +51,9 @@ def ensure_schema_upgrades() -> None:
             "phone": "ALTER TABLE users ADD COLUMN phone VARCHAR(40) NOT NULL DEFAULT ''",
             "role": "ALTER TABLE users ADD COLUMN role VARCHAR(32) NOT NULL DEFAULT 'operator'",
             "menu_permissions": "ALTER TABLE users ADD COLUMN menu_permissions JSON NULL",
+            "failed_login_attempts": "ALTER TABLE users ADD COLUMN failed_login_attempts INTEGER NOT NULL DEFAULT 0",
+            "locked_until": "ALTER TABLE users ADD COLUMN locked_until DATETIME NULL",
+            "is_permanently_locked": "ALTER TABLE users ADD COLUMN is_permanently_locked BOOLEAN NOT NULL DEFAULT FALSE",
         },
         "image_builds": {
             "config_id": "ALTER TABLE image_builds ADD COLUMN config_id INTEGER NULL",

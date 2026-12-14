@@ -290,6 +290,34 @@ button {
   justify-content: space-between;
   padding-inline: 18px;
 }
+.login-feedback {
+  display: none;
+  padding: 11px 13px;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  background: #fef2f2;
+  color: #b42318;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.login-feedback.visible {
+  display: block;
+}
+.login-security-note {
+  margin: -7px 0 0;
+  color: #667085;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.login-card button[type="submit"].loading,
+.login-card button[type="submit"]:disabled {
+  cursor: wait;
+  opacity: 0.72;
+}
+.user-login-failures {
+  color: #b54708;
+  white-space: nowrap;
+}
 .login-meta {
   display: flex;
   align-items: center;

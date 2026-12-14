@@ -282,6 +282,8 @@ ingress:
 
 告警支持 Pod/节点 CPU、内存、磁盘、节点健康、Pod 重启和状态等指标。节点规则不关联命名空间；节点健康规则可识别 Ready 非 True、Ready 缺失、节点删除中，以及 NetworkUnavailable、MemoryPressure、DiskPressure、PIDPressure、OutOfDisk 等异常 Condition，Unschedulable 只作为上下文展示；Pod 异常状态可识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，事件和通知会给出命名空间、Pod、节点、容器及异常原因，并排除 Job 正常完成的 Succeeded/Completed Pod。状态类指标阈值由系统固定，无需手工填写，只需设置异常持续时间。持续告警按 `repeat_interval_minutes` 重复通知。
 
+登录安全策略：失败 3 次临时锁定 30 分钟，第 4 次失败锁定 1 小时，第 5 次及以上永久锁定；管理员可在“系统管理 → 人员管理”查看失败次数和锁定状态，并使用“恢复账号”清零。登录成功会自动清零历史失败次数。
+
 通知支持邮件、飞书、钉钉、企业微信和电话网关。邮件收件人、电话号码均可按界面提示使用逗号、分号或换行分隔。推荐配置顺序：人员 → 通知模板 → 通知渠道 → 规则模板 → 告警规则/订阅 → 测试发送。
 
 ## 13. 升级、回滚和卸载

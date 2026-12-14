@@ -81,13 +81,13 @@
     );
     if (token) options.headers.Authorization = 'Bearer ' + token;
     var res = await fetch(path, options);
-    if (res.status === 401) {
-      logout(false);
-      throw new Error('登录已失效');
-    }
     var body = await res.json().catch(function () {
       return {};
     });
+    if (res.status === 401 && token && path !== '/api/auth/login') {
+      logout(false);
+      throw new Error(errorText(body.detail) || '登录已失效');
+    }
     if (!res.ok) throw new Error(errorText(body.detail) || '请求失败 ' + res.status);
     return body;
   }
@@ -278,6 +278,8 @@
     form.reset();
     document.getElementById('login-username').value = '';
     document.getElementById('login-password').value = '';
+    document.getElementById('login-feedback').textContent = '';
+    document.getElementById('login-feedback').classList.remove('visible');
     setTimeout(function () {
       document.getElementById('login-username').value = '';
       document.getElementById('login-password').value = '';
@@ -321,11 +323,19 @@
     .getElementById('login-form')
     .addEventListener('submit', async function (e) {
       e.preventDefault();
+      var submit = document.getElementById('login-submit');
+      var feedback = document.getElementById('login-feedback');
+      var username = document.getElementById('login-username').value.trim();
+      feedback.textContent = '';
+      feedback.classList.remove('visible');
+      submit.disabled = true;
+      submit.classList.add('loading');
+      submit.firstChild.textContent = '正在登录 ';
       try {
         var data = await api('/api/auth/login', {
           method: 'POST',
           body: JSON.stringify({
-            username: document.getElementById('login-username').value,
+            username: username,
             password: document.getElementById('login-password').value,
           }),
         });
@@ -337,7 +347,14 @@
         if (data.must_change_password) requirePasswordChange(data);
         else showApp(data.username, data.is_admin, data.role, data.menu_permissions, data.display_name);
       } catch (err) {
-        toast(err.message, true);
+        document.getElementById('login-password').value = '';
+        feedback.textContent = err.message;
+        feedback.classList.add('visible');
+        document.getElementById('login-password').focus();
+      } finally {
+        submit.disabled = false;
+        submit.classList.remove('loading');
+        submit.firstChild.textContent = '登录平台 ';
       }
     });
   document.getElementById('logout').onclick = function () { logout(true); };
@@ -3019,9 +3036,13 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
             '<span class="badge ' + (user.is_admin ? 'warn' : '') + '">' + esc(user.role_name || user.role) + '</span>' +
             (user.is_builtin_admin ? ' <span class="badge ok">系统内置</span>' : '') +
             '</td><td>' + (user.is_active ? '<span class="badge ok">启用</span>' : '<span class="badge bad">停用</span>') +
+            (user.login_lock_state === 'permanent' ? ' <span class="badge bad">账号锁定</span>' :
+              (user.login_lock_state === 'temporary' ? ' <span class="badge warn" title="锁定至 ' + esc(formatDate(user.locked_until)) + '">临时锁定至 ' + esc(formatDate(user.locked_until)) + '</span>' : '')) +
+            (user.failed_login_attempts ? ' <small class="user-login-failures">失败 ' + user.failed_login_attempts + ' 次</small>' : '') +
             (user.must_change_password ? ' <span class="badge warn">待首次改密</span>' : '') +
             '</td><td>' + esc(createdAt) + '</td><td><div class="actions"><button class="action-edit" onclick="kpEditUser(' +
-            user.id + ')">编辑</button>' + (user.is_builtin_admin
+            user.id + ')">编辑</button>' + (user.login_lock_state !== 'normal'
+              ? '<button class="action-success" onclick="kpUnlockUser(' + user.id + ')">恢复账号</button>' : '') + (user.is_builtin_admin
               ? '<button class="action-disabled" disabled title="内置 admin 管理员不能删除">系统保护</button>'
               : '<button class="action-danger" onclick="kpDeleteUser(' + user.id + ')">删除</button>') +
             '</div></td></tr>';
@@ -3078,6 +3099,18 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       await api('/api/users/' + id, { method: 'DELETE' });
       toast('人员已删除');
       loadUsers();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  };
+  window.kpUnlockUser = async function (id) {
+    var user = allUsers.find(function (item) { return item.id === id; });
+    var username = user ? (user.display_name || user.username) : '#' + id;
+    if (!confirm('确认恢复账号 ' + username + '？失败次数和锁定状态将被清零。')) return;
+    try {
+      await api('/api/users/' + id + '/unlock', { method: 'POST' });
+      toast('账号已恢复，可以重新登录');
+      await loadUsers();
     } catch (err) {
       toast(err.message, true);
     }
@@ -3151,7 +3184,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
   var auditActionLabels = {
     'auth.login': '登录平台', 'auth.login.failed': '登录失败', 'auth.logout': '退出平台',
     'auth.password_change': '修改密码', 'auth.password_change.failed': '修改密码失败',
-    'user.create': '创建用户', 'user.update': '更新用户', 'user.delete': '删除用户',
+    'user.create': '创建用户', 'user.update': '更新用户', 'user.delete': '删除用户', 'user.unlock': '恢复账号',
     'user.permissions.update': '分配菜单权限', 'user.permissions.reset': '恢复角色权限',
     'deployment.apply': '更新发布', 'deployment.rollback': '版本回滚',
     'deployment.scale': '调整副本', 'deployment.restart': '重启应用', 'pod.restart': '重启 Pod',

@@ -5,7 +5,7 @@ import difflib
 import hashlib
 import logging
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -139,6 +139,20 @@ def actor_name(user: User) -> str:
     return user.display_name or user.username
 
 
+def utc_now_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def user_lock_state(user: User, now: datetime | None = None) -> str:
+    if user.is_permanently_locked:
+        return "permanent"
+    now = now or utc_now_naive()
+    locked_until = user.locked_until
+    if locked_until and locked_until.tzinfo:
+        locked_until = locked_until.astimezone(timezone.utc).replace(tzinfo=None)
+    return "temporary" if locked_until and locked_until > now else "normal"
+
+
 def auth_response(user: User) -> dict[str, Any]:
     role = normalize_role(user.role, user.is_admin)
     return {
@@ -160,6 +174,9 @@ def user_response(user: User) -> dict[str, Any]:
         "email": user.email, "phone": user.phone,
         "role": role, "role_name": ROLE_LABELS[role], "is_admin": role == "admin",
         "is_active": user.is_active, "must_change_password": user.must_change_password,
+        "failed_login_attempts": user.failed_login_attempts,
+        "locked_until": user.locked_until,
+        "login_lock_state": user_lock_state(user),
         "is_builtin_admin": user.username == settings.admin_username, "created_at": user.created_at,
     }
 
@@ -313,11 +330,69 @@ def readyz(db: Session = Depends(get_db)):
 
 @app.post("/api/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
-    user = db.scalar(select(User).where(User.username == payload.username, User.is_active.is_(True)))
-    if not user or not verify_password(payload.password, user.password_hash):
-        audit_identity(db, request, payload.username, "auth.login.failed", payload.username, {"result": "failed"})
+    username = payload.username.strip()
+    user = db.scalar(select(User).where(User.username == username))
+    if not user:
+        audit_identity(db, request, username, "auth.login.failed", username, {
+            "result": "failed", "reason": "invalid_credentials",
+        })
         db.commit()
         raise HTTPException(status_code=401, detail="用户名或密码错误")
+    if not user.is_active:
+        audit(db, request, user, "auth.login.failed", user.username, {
+            "result": "denied", "reason": "inactive",
+        })
+        db.commit()
+        raise HTTPException(status_code=403, detail="账号已停用，请联系管理员")
+
+    now = utc_now_naive()
+    lock_state = user_lock_state(user, now)
+    if lock_state == "permanent":
+        audit(db, request, user, "auth.login.failed", user.username, {
+            "result": "denied", "reason": "permanently_locked",
+            "failed_attempts": user.failed_login_attempts,
+        })
+        db.commit()
+        raise HTTPException(status_code=423, detail="账号已锁定，请联系管理员恢复账号")
+    if lock_state == "temporary":
+        seconds = max(1, int((user.locked_until - now).total_seconds()))
+        minutes = max(1, (seconds + 59) // 60)
+        audit(db, request, user, "auth.login.failed", user.username, {
+            "result": "denied", "reason": "temporarily_locked",
+            "failed_attempts": user.failed_login_attempts,
+        })
+        db.commit()
+        raise HTTPException(status_code=423, detail=f"账号已临时锁定，请约 {minutes} 分钟后重试")
+
+    if not verify_password(payload.password, user.password_hash):
+        user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+        attempts = user.failed_login_attempts
+        detail = "用户名或密码错误"
+        lock_reason = "invalid_credentials"
+        if attempts >= 5:
+            user.is_permanently_locked = True
+            user.locked_until = None
+            detail = "登录失败已达 5 次，账号已锁定，请联系管理员恢复账号"
+            lock_reason = "permanently_locked"
+        elif attempts == 4:
+            user.locked_until = now + timedelta(hours=1)
+            detail = "第 4 次登录失败，账号已锁定 1 小时"
+            lock_reason = "locked_1_hour"
+        elif attempts == 3:
+            user.locked_until = now + timedelta(minutes=30)
+            detail = "连续登录失败 3 次，账号已锁定 30 分钟"
+            lock_reason = "locked_30_minutes"
+        else:
+            detail = f"用户名或密码错误；再失败 {3 - attempts} 次将锁定 30 分钟"
+        audit(db, request, user, "auth.login.failed", user.username, {
+            "result": "failed", "reason": lock_reason, "failed_attempts": attempts,
+        })
+        db.commit()
+        raise HTTPException(status_code=401, detail=detail)
+
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    user.is_permanently_locked = False
     audit(db, request, user, "auth.login", user.username, {"result": "success"})
     db.commit()
     return TokenResponse(
@@ -1864,6 +1939,26 @@ def update_user(user_id: int, payload: UserUpdate, request: Request, admin: User
         "role": role, "is_active": payload.is_active,
         "phone_changed": phone_changed, "display_name_changed": display_name_changed,
         "password_changed": bool(payload.password),
+    })
+    db.commit()
+    db.refresh(user)
+    return user_response(user)
+
+
+@app.post("/api/users/{user_id}/unlock")
+def unlock_user(user_id: int, request: Request, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="人员不存在")
+    previous_attempts = user.failed_login_attempts or 0
+    previous_state = user_lock_state(user)
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    user.is_permanently_locked = False
+    audit(db, request, admin, "user.unlock", actor_name(user), {
+        "username": user.username,
+        "previous_lock_state": previous_state,
+        "previous_failed_attempts": previous_attempts,
     })
     db.commit()
     db.refresh(user)

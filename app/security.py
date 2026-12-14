@@ -48,7 +48,11 @@ def get_authenticated_user(token: str = Depends(oauth2_scheme), db: Session = De
     except JWTError as exc:
         raise credentials_error from exc
     user = db.scalar(select(User).where(User.username == username, User.is_active.is_(True)))
-    if not user:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    locked_until = user.locked_until if user else None
+    if locked_until and locked_until.tzinfo:
+        locked_until = locked_until.astimezone(timezone.utc).replace(tzinfo=None)
+    if not user or user.is_permanently_locked or (locked_until and locked_until > now):
         raise credentials_error
     return user
 
