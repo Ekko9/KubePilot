@@ -63,7 +63,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - 支持 100～5000 行或全部日志、时间范围、时间戳、2 秒实时跟随、强制刷新、文本筛选、清屏后仅看新日志、自动滚动、自动换行、下载和独立日志区域放大。
 - 关闭弹窗或暂停实时跟随后会停止轮询，避免后台持续请求 Kubernetes API。
 - Pod 监控和资源管理中的 Pod 均提供重启操作。平台采用优雅删除并交由所属控制器重建；没有控制器的独立 Pod 和已完成 Job Pod 会拒绝操作，避免误删。
-- 管理员及拥有资源编辑权限的运维人员可从 Pod 监控进入运行中的容器，逐条执行 `/bin/sh -lc` 命令并查看输出。每条命令是独立进程，不保留目录、环境变量等 shell 状态；执行动作写入审计日志，但不保存命令文本。平台 ServiceAccount 需要 `pods/exec` 的 `create` 权限（Chart 已包含）。终端命令以容器自身权限运行，请仅执行经过审核的排查命令。
+- 管理员及拥有资源编辑权限的运维人员可在 Pod 监控中打开运行中容器的终端，直接输入命令并查看输出。每条命令通过 `/bin/sh -lc` 独立执行，不保留目录和环境变量等 shell 状态。平台 ServiceAccount 需要 `pods/exec` 的 `create` 权限（Chart 已包含）。命令以容器自身权限运行。管理员可在“系统管理 → 日志审计”中查看 `pod.exec` 记录的命令、目标容器和执行状态。请避免在命令中输入密码、令牌等敏感信息。
 
 ### 配置版本对比
 
@@ -196,7 +196,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - `repeat_interval_minutes` 控制持续告警重复发送。
 - Pod/工作负载规则可关联 namespace；节点 CPU、内存、磁盘和节点健康规则不显示无意义的 namespace。
 - 节点健康规则（`node_not_ready`）覆盖 Ready 非 `True`、Ready 条件缺失、节点删除中，以及 `NetworkUnavailable`、`MemoryPressure`、`DiskPressure`、`PIDPressure`、`OutOfDisk` 等异常 Condition；`Unschedulable` 作为上下文展示，不单独触发故障。
-- 平台镜像和节点监控 DaemonSet 使用独立的镜像拉取策略；平台升级可按需使用 `Always` 拉取新镜像，监控默认 `IfNotPresent`，避免单个节点临时无法访问 Registry 时影响已运行的监控实例。
+- 平台和节点监控 DaemonSet 共用镜像及标签。两者的拉取策略分别由 `image.pullPolicy` 和 `diskMonitor.imagePullPolicy` 设置，默认均为 `IfNotPresent`。节点已缓存同名同标签镜像时会直接使用本地版本，发布新镜像时建议更新标签。
 - Pod 异常状态识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，阈值由系统固定为 1，界面无需填写。
 - Pod 异常事件和通知包含命名空间、Pod 名、节点、阶段、容器异常项、原因和详情；Job 正常完成的 Succeeded/Completed Pod 自动排除。
 - 可直接关联多个渠道，也可通过订阅关联人员和渠道。
@@ -255,7 +255,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - 覆盖登录成功、登录失败、退出、首次改密，以及资源更新/回退、发布、构建、规则、通知和人员等关键操作。
 - “系统管理 → 日志审计”仅管理员可见；审计查询和删除接口也强制校验管理员权限。
 - 管理员可删除单条、勾选后批量删除或清空日志；删除/批量删除/清空行为本身会生成一条新的审计记录，避免清理过程完全无痕。
-- 敏感字段应脱敏，审计记录不能当作密钥保存位置。
+- `pod.exec` 记录提交的命令、容器和调用结果，常见密码、令牌及 URL 中的口令会被遮盖。命令输出不进入审计。旧日志没有命令正文时无法补录。脱敏无法识别所有写法，请勿输入凭据。
 - 强合规环境还应启用 Kubernetes API 审计与集中日志。
 
 ### 界面验收演示数据

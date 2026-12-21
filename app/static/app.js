@@ -307,6 +307,10 @@
     document.getElementById('login-view').classList.remove('hidden');
     var passwordDialog = document.getElementById('password-change-modal');
     if (passwordDialog.open) passwordDialog.close();
+    if (terminalModal && terminalModal.open) terminalModal.close();
+    var auditDialog = document.getElementById('audit-detail-modal');
+    if (auditDialog.open) auditDialog.close();
+    allAuditLogs = [];
     clearLoginForm();
   }
   function requirePasswordChange(data) {
@@ -1024,77 +1028,123 @@
       setTimeout(function () { loadPods().catch(function () {}); }, 1500);
     } catch (err) { toast(err.message, true); }
   };
-  var podTerminalTarget = null;
-  var podTerminalHistory = [];
-  var podTerminalHistoryIndex = 0;
+  var terminalModal = document.getElementById('pod-terminal-modal');
+  var terminalContainer = document.getElementById('pod-terminal-container');
+  var terminalConsole = document.getElementById('pod-terminal-console');
+  var terminalOutput = document.getElementById('pod-terminal-output');
+  var terminalInput = document.getElementById('pod-terminal-command');
+  var terminalState = document.getElementById('pod-terminal-live-state');
+  var terminalRun = document.getElementById('pod-terminal-run');
+  var terminalClear = document.getElementById('pod-terminal-clear');
+  var terminalSession = null;
+
+  function setTerminalReady(ready, status) {
+    terminalInput.disabled = terminalRun.disabled = terminalClear.disabled = !ready;
+    terminalInput.parentElement.classList.toggle('hidden', !ready);
+    terminalState.textContent = status;
+    if (ready) terminalInput.focus();
+    terminalConsole.scrollTop = terminalConsole.scrollHeight;
+  }
+  function writeTerminalLine(message, className) {
+    var line = document.createElement('div');
+    line.className = className || '';
+    line.textContent = message;
+    terminalOutput.appendChild(line);
+  }
+  function resetTerminal() {
+    if (terminalSession) terminalSession.controller.abort();
+    terminalSession = null;
+    terminalInput.value = '';
+    terminalOutput.textContent = '';
+  }
+  function startTerminalSession(path) {
+    resetTerminal();
+    terminalSession = {
+      path: path, container: terminalContainer.value, controller: new AbortController(),
+      history: [], cursor: 0, draft: '',
+    };
+    setTerminalReady(!!terminalSession.container, terminalSession.container ? '● 就绪' : '● 正在读取容器');
+    return terminalSession;
+  }
   window.kpPodTerminal = async function (namespace, name) {
-    var modal = document.getElementById('pod-terminal-modal');
-    podTerminalTarget = { namespace: namespace, name: name };
-    podTerminalHistory = [];
-    podTerminalHistoryIndex = 0;
-    document.getElementById('pod-terminal-title').textContent = 'Pod 容器终端 · ' + name;
-    document.getElementById('pod-terminal-command').value = '';
-    document.getElementById('pod-terminal-output').textContent = '正在读取容器...';
-    document.getElementById('pod-terminal-live-state').textContent = '● 正在连接';
+    document.getElementById('pod-terminal-title').textContent = 'Pod 容器终端 · ' + namespace + '/' + name;
+    terminalContainer.options.length = 0;
+    terminalContainer.disabled = true;
+    var session = startTerminalSession('/api/pods/' + encodeURIComponent(namespace) + '/' + encodeURIComponent(name));
+    if (!terminalModal.open) terminalModal.showModal();
     try {
-      var data = await api('/api/pods/' + encodeURIComponent(namespace) + '/' + encodeURIComponent(name) + '/logs?tail_lines=1');
-      var select = document.getElementById('pod-terminal-container');
-      select.innerHTML = (data.containers || []).filter(function (item) { return item.type === 'container'; })
-        .map(function (item) { return '<option value="' + esc(item.name) + '">' + esc(item.name) + '</option>'; }).join('');
-      if (!select.options.length) throw new Error('Pod 没有可进入的应用容器');
-      document.getElementById('pod-terminal-output').textContent = '容器已就绪。输入命令后按 Enter 执行；每条命令独立执行，不保留 shell 状态。';
-      document.getElementById('pod-terminal-live-state').textContent = '● 已连接';
-      modal.showModal();
-      document.getElementById('pod-terminal-command').focus();
-    } catch (err) { toast(err.message, true); }
+      var data = await api(session.path + '/logs?tail_lines=1', { signal: session.controller.signal });
+      if (session !== terminalSession || !terminalModal.open) return;
+      (data.containers || []).forEach(function (item) {
+        if (item.type === 'container') terminalContainer.add(new Option(item.name, item.name));
+      });
+      if (!terminalContainer.options.length) throw new Error('Pod 没有可进入的应用容器');
+      terminalContainer.disabled = false;
+      startTerminalSession(session.path);
+    } catch (err) {
+      if (session !== terminalSession || !terminalModal.open) return;
+      writeTerminalLine(err.message, 'pod-terminal-error');
+      setTerminalReady(false, '● 读取容器失败');
+    }
   };
+  terminalContainer.addEventListener('change', function () {
+    if (terminalSession) startTerminalSession(terminalSession.path);
+  });
+  terminalModal.addEventListener('close', function () {
+    if (!terminalModal.open) resetTerminal();
+  });
   document.getElementById('pod-terminal-form').addEventListener('submit', async function (event) {
     event.preventDefault();
-    if (!podTerminalTarget) return;
-    var commandInput = document.getElementById('pod-terminal-command');
-    var command = commandInput.value.trim();
-    if (!command) return;
-    var button = document.getElementById('pod-terminal-run');
-    var output = document.getElementById('pod-terminal-output');
-    var prefix = output.textContent ? output.textContent + '\n\n' : '';
-    button.disabled = true;
-    document.getElementById('pod-terminal-live-state').textContent = '● 命令执行中';
-    output.textContent = prefix + '$ ' + command + '\n';
+    var session = terminalSession;
+    var command = terminalInput.value.trim();
+    if (!session || !terminalModal.open || terminalInput.disabled || !command) return;
+    session.history.push(command);
+    session.cursor = session.history.length;
+    session.draft = '';
+    terminalInput.value = '';
+    writeTerminalLine('$ ' + command, 'pod-terminal-prompt');
+    setTerminalReady(false, '● 命令执行中');
     try {
-      var result = await api('/api/pods/' + encodeURIComponent(podTerminalTarget.namespace) + '/' + encodeURIComponent(podTerminalTarget.name) + '/exec', {
+      var result = await api(session.path + '/exec', {
         method: 'POST',
-        body: JSON.stringify({ container: document.getElementById('pod-terminal-container').value, command: command }),
+        signal: session.controller.signal,
+        body: JSON.stringify({ container: session.container, command: command }),
       });
-      output.textContent += result.output || '(命令执行完成，无输出)';
-      if (result.truncated) output.textContent += '\n[输出已截断]';
-      podTerminalHistory.push(command);
-      podTerminalHistoryIndex = podTerminalHistory.length;
-      commandInput.value = '';
-      document.getElementById('pod-terminal-live-state').textContent = '● 命令完成';
+      if (session !== terminalSession || !terminalModal.open) return;
+      writeTerminalLine(result.output || '（无输出）');
+      setTerminalReady(true, result.truncated ? '● 命令完成，输出已截断' : '● 命令完成');
     } catch (err) {
-      output.textContent += '执行失败：' + err.message;
-      document.getElementById('pod-terminal-live-state').textContent = '● 执行失败';
-    } finally {
-      output.scrollTop = output.scrollHeight;
-      button.disabled = false;
-      commandInput.focus();
+      if (session !== terminalSession || !terminalModal.open) return;
+      writeTerminalLine(err.message, 'pod-terminal-error');
+      setTerminalReady(true, '● 执行失败');
     }
   });
-  document.getElementById('pod-terminal-clear').onclick = function () {
-    document.getElementById('pod-terminal-output').textContent = '';
+  terminalConsole.addEventListener('click', function () {
+    if (window.getSelection().isCollapsed) terminalInput.focus();
+  });
+  terminalClear.onclick = function () {
+    terminalOutput.textContent = '';
+    terminalInput.focus();
   };
-  document.getElementById('pod-terminal-command').addEventListener('keydown', function (event) {
-    if (event.key === 'ArrowUp' && podTerminalHistory.length) {
+  terminalInput.addEventListener('keydown', function (event) {
+    var session = terminalSession;
+    if (!session || event.isComposing || event.keyCode === 229 || this.disabled) return;
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      podTerminalHistoryIndex = Math.max(0, podTerminalHistoryIndex - 1);
-      this.value = podTerminalHistory[podTerminalHistoryIndex];
-      this.setSelectionRange(this.value.length, this.value.length);
-    } else if (event.key === 'ArrowDown' && podTerminalHistory.length) {
-      event.preventDefault();
-      podTerminalHistoryIndex = Math.min(podTerminalHistory.length, podTerminalHistoryIndex + 1);
-      this.value = podTerminalHistory[podTerminalHistoryIndex] || '';
-      this.setSelectionRange(this.value.length, this.value.length);
+      if (!event.repeat) this.form.requestSubmit();
+      return;
     }
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    if (!session.history.length || event.shiftKey || this.selectionStart !== this.selectionEnd) return;
+    var up = event.key === 'ArrowUp';
+    var remaining = up ? this.value.slice(0, this.selectionStart) : this.value.slice(this.selectionEnd);
+    if (remaining.includes('\n')) return;
+    event.preventDefault();
+    if (session.cursor === session.history.length) session.draft = this.value;
+    session.cursor = Math.max(0, Math.min(session.history.length, session.cursor + (up ? -1 : 1)));
+    this.value = session.history[session.cursor] || session.draft;
+    this.setSelectionRange(this.value.length, this.value.length);
+    terminalConsole.scrollTop = terminalConsole.scrollHeight;
   });
   function stopPodLogPolling() {
     if (podLogTimer) clearInterval(podLogTimer);
@@ -3264,6 +3314,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     'user.permissions.update': '分配菜单权限', 'user.permissions.reset': '恢复角色权限',
     'deployment.apply': '更新发布', 'deployment.rollback': '版本回滚',
     'deployment.scale': '调整副本', 'deployment.restart': '重启应用', 'pod.restart': '重启 Pod',
+    'pod.exec': 'Pod 终端命令',
     'image.build': '构建镜像', 'image.build.delete': '删除构建记录',
     'build_config.create': '创建构建配置', 'build_config.update': '更新构建配置',
     'build_config.delete': '删除构建配置', 'k8s_resource.update': '更新资源配置',
@@ -3355,7 +3406,31 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       '<div><span>操作用户</span><strong>' + esc(item.display_name || item.username) + '（' + esc(item.username) + '）</strong></div>' +
       '<div><span>操作对象</span><strong>' + esc(item.resource || '-') + '</strong></div>' +
       '<div><span>操作类型</span><strong>' + esc(auditActionLabels[item.action] || item.action) + '</strong></div>';
-    document.getElementById('audit-detail-content').textContent = JSON.stringify(item.detail || {}, null, 2);
+    var detail = item.detail || {};
+    var content = document.getElementById('audit-detail-content');
+    if (item.action === 'pod.exec') {
+      var resultLabels = { success: '执行完成', rejected: '请求被拒绝', failed: '执行失败' };
+      var fields = [
+        ['容器', detail.container || '—'],
+        ['执行结果', resultLabels[detail.result] || detail.result || '—'],
+        ['命令长度', detail.command_length == null ? '—' : detail.command_length + ' 个字符'],
+      ];
+      if (detail.reason || detail.error_type) fields.push(['原因', detail.reason || detail.error_type]);
+      if (detail.output_truncated) fields.push(['输出', '已截断']);
+      fields.forEach(function (field) {
+        var card = document.createElement('div');
+        var label = document.createElement('span');
+        var value = document.createElement('strong');
+        label.textContent = field[0];
+        value.textContent = field[1];
+        card.append(label, value);
+        document.getElementById('audit-detail-overview').appendChild(card);
+      });
+      content.textContent = detail.command ? '$ ' + detail.command : '此历史记录未保存命令正文。';
+    } else {
+      content.textContent = JSON.stringify(detail, null, 2);
+    }
+    content.scrollTop = 0;
     document.getElementById('audit-detail-modal').showModal();
   };
   window.kpDeleteAuditLog = async function (id) {

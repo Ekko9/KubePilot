@@ -231,7 +231,8 @@ def test_pod_terminal_is_permission_gated_and_chart_grants_exec_subresource():
     assert "window.kpPodTerminal" in javascript
     assert "canEditResources() ? '<button class=\"action-success\"" in javascript
     assert 'resources: ["pods/exec"]' in rbac
-    assert "pod.exec" in Path("app/main.py").read_text(encoding="utf-8")
+    main_source = Path("app/main.py").read_text(encoding="utf-8")
+    assert "pod.exec" in main_source
     assert 'value="0">全部日志' in template
     assert "is-log-expanded" in javascript
     assert "clearBaseline" in javascript
@@ -1689,6 +1690,55 @@ def test_pod_exec_rejects_nonrunning_pod_and_unknown_container(monkeypatch):
     with pytest.raises(ValueError, match="指定容器不存在"):
         k8s.exec_pod_command("production", "orders-1", "init-db", "ps")
     stream_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("command", [
+    "export PASSWORD='demo value'; date",
+    'export DB_PASSWORD="demo value" TOKEN=demo API_KEY=demo',
+    'curl -H "Authorization: Bearer demo" https://example.org',
+    "curl --user alice:demo https://example.org",
+    "curl https://alice:demo@example.org",
+    'tool --token="demo token" --password demo',
+    'tool --from-literal=password=demo',
+    'mysql -uroot -pdemo',
+    'mysql -p"my demo"',
+    "redis-cli -a 'demo value' ping",
+    'curl -u alice:demo https://example.org',
+])
+def test_terminal_credentials_are_masked(command):
+    from app.main import redact_terminal_command
+
+    safe = redact_terminal_command(command)
+    assert "[REDACTED]" in safe
+    assert "demo" not in safe
+
+
+@pytest.mark.parametrize("status,exception", [
+    ("success", None), ("failed", RuntimeError("transport failed")), ("rejected", ValueError("not running")),
+])
+def test_terminal_audit_tracks_command_and_target_without_output(monkeypatch, status, exception):
+    from app.main import exec_pod_command, k8s
+
+    db_engine = create_engine("sqlite:///:memory:")
+    AuditLog.__table__.create(db_engine)
+    execute = Mock(side_effect=exception, return_value={"truncated": False, "output": "private output"})
+    monkeypatch.setattr(k8s, "exec_pod_command", execute)
+    user = User(username="operator", display_name="运维", role="operator")
+    request = Request({"type": "http", "method": "POST", "path": "/api/pods/demo/orders/exec"})
+    payload = PodExecRequest(container="web", command="API_TOKEN=example pwd\nls -la")
+    with Session(db_engine) as db:
+        if exception:
+            with pytest.raises(HTTPException if status == "rejected" else RuntimeError):
+                exec_pod_command("demo", "orders", payload, request, user, db)
+        else:
+            assert exec_pod_command("demo", "orders", payload, request, user, db)["output"] == "private output"
+        execute.assert_called_once_with("demo", "orders", "web", payload.command)
+    with Session(db_engine) as db:
+        item = db.scalars(select(AuditLog)).one()
+        assert (item.action, item.username, item.resource) == ("pod.exec", "operator", "demo/orders")
+        assert item.detail["container"] == "web" and item.detail["result"] == status
+        assert item.detail["command"] == "API_TOKEN=[REDACTED] pwd\nls -la"
+        assert "example" not in str(item.detail) and "private output" not in str(item.detail)
 
 
 def test_pod_exec_request_validates_command_bounds():

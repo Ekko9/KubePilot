@@ -4,6 +4,7 @@ import asyncio
 import difflib
 import hashlib
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -133,6 +134,28 @@ def audit_identity(
         resource=resource,
         detail=detail or {},
     ))
+
+
+_SENSITIVE_ARGUMENT = re.compile(
+    r"""(?ix)
+    (?P<prefix>
+        \b[\w-]*(?:password|passwd|token|secret|api[-_]?key|access[-_]?key|private[-_]?key)
+        [\w-]*["']?\s*[:=]\s*
+        | (?<!\S)--?(?:password|passwd|token|secret|api[-_]?key|access[-_]?key|client[-_]?secret|user)(?:=|\s+)
+        | (?<!\S)-u\s*(?=[^\s;|&]*:)
+        | \b(?:mysql(?:dump)?|mariadb)\b[^\n;&|]*?\s-p(?=\S)
+        | \bredis-cli\b[^\n;&|]*?\s-a\s+
+        | \bauthorization:\s*(?:(?:bearer|basic)\s+)?
+    )
+    (?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^\s;&|"'\\])+
+    """
+)
+
+
+def redact_terminal_command(command: str) -> str:
+    """Mask common credential forms on the audit copy only."""
+    command = re.sub(r"(?i)(\b[\w+.-]+://[^:/@\s]+:)[^/\s]+@", r"\1[REDACTED]@", command)
+    return _SENSITIVE_ARGUMENT.sub(r"\g<prefix>[REDACTED]", command)
 
 
 def actor_name(user: User) -> str:
@@ -502,28 +525,25 @@ def exec_pod_command(
 ):
     if "pods" not in effective_menu_permissions(user):
         raise HTTPException(status_code=403, detail="当前账号没有 Pod 监控菜单权限")
+    detail = {
+        "container": payload.container,
+        "command": redact_terminal_command(payload.command),
+        "command_length": len(payload.command),
+    }
     try:
         result = k8s.exec_pod_command(namespace, name, payload.container, payload.command)
     except ValueError as exc:
-        audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
-            "container": payload.container, "result": "rejected", "reason": str(exc)[:300],
-        })
-        db.commit()
+        detail.update(result="rejected", reason=str(exc)[:300])
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
-            "container": payload.container, "result": "failed", "error_type": type(exc).__name__,
-        })
-        db.commit()
+        detail.update(result="failed", error_type=type(exc).__name__)
         raise
-    audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
-        "container": payload.container,
-        "result": "success",
-        "command_length": len(payload.command),
-        "output_truncated": result["truncated"],
-    })
-    db.commit()
-    return result
+    else:
+        detail.update(result="success", output_truncated=result["truncated"])
+        return result
+    finally:
+        audit(db, request, user, "pod.exec", f"{namespace}/{name}", detail)
+        db.commit()
 
 
 @app.post("/api/pods/{namespace}/{name}/restart")

@@ -203,6 +203,33 @@ def main() -> int:
 
     check("rolling upgrade, live status, rollback, scale, restart and pod logs", release_flow)
 
+    def terminal_audit_flow():
+        pods = [
+            pod for pod in request("GET", f"/api/pods?namespace={TEST_NAMESPACE}")
+            if pod["namespace"] == TEST_NAMESPACE and pod["name"].startswith(TEST_DEPLOYMENT + "-")
+            and pod["phase"] == "Running" and pod["ready"] == "1/1"
+        ]
+        assert pods, "no ready test pod for terminal audit"
+        pod = max(pods, key=lambda item: item["created_at"])
+        target = f"{TEST_NAMESPACE}/{pod['name']}"
+        logs = request("GET", f"/api/pods/{target}/logs?tail_lines=1")
+        container = next(c["name"] for c in logs["containers"] if c["type"] == "container")
+        marker = f"regression-{SUFFIX}"
+        command = f"TEST_TOKEN=sample-{SUFFIX} printf {marker}"
+        result = request("POST", f"/api/pods/{target}/exec", {
+            "container": container, "command": command,
+        })
+        assert result["output"] == marker and not result["truncated"]
+        audits = request("GET", "/api/audit-logs?action=pod.exec&limit=20")
+        entry = next(item for item in audits if item["resource"] == target and item["username"] == USERNAME)
+        detail = entry["detail"]
+        assert detail["command"] == f"TEST_TOKEN=[REDACTED] printf {marker}"
+        assert detail["container"] == container and detail["result"] == "success"
+        assert "output" not in detail and f"sample-{SUFFIX}" not in str(detail)
+        return {"audit_id": entry["id"], "redaction_checked": True}
+
+    check("terminal command, audit identity and credential masking", terminal_audit_flow)
+
     def resource_flow():
         types = request("GET", "/api/k8s/resource-types")
         assert any(item["kind"] == "ConfigMap" for item in types)

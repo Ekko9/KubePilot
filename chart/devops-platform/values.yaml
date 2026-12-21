@@ -3,7 +3,7 @@ fullnameOverride: devops-platform
 
 image:
   repository: kubepilot-devops
-  tag: "v1.0.0-pod-terminal-r2"
+  tag: "v1.0.0"
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

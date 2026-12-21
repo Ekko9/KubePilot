@@ -1613,14 +1613,53 @@ dialog::backdrop {
 .pod-log-dialog.is-log-expanded .pod-log-console { flex: 1; }
 .pod-log-dialog.is-log-expanded #pod-log-expand { position: relative; z-index: 1; }
 .pod-terminal-dialog { width: min(1050px, 96vw); max-height: 92vh; }
-.pod-terminal-dialog .modal-form { width: 100%; max-width: none; box-sizing: border-box; }
-.pod-terminal-toolbar { display: flex; align-items: end; gap: 14px; margin: 14px 0; color: var(--muted); }
-.pod-terminal-toolbar label { min-width: 220px; }
-.pod-terminal-toolbar > span { padding-bottom: 9px; }
-.pod-terminal-output { min-height: 340px; max-height: 52vh; overflow: auto; padding: 16px; border: 1px solid #20334d; border-radius: 12px; background: #091321; color: #d7e5f7; font: 13px/1.65 Consolas, "Cascadia Code", monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pod-terminal-command-label { display: block; margin-top: 14px; }
-.pod-terminal-command-label input { width: 100%; font-family: Consolas, "Cascadia Code", monospace; }
-@media (max-width: 760px) { .pod-terminal-toolbar { align-items: stretch; flex-direction: column; } .pod-terminal-toolbar label { min-width: 0; } .pod-terminal-output { min-height: 240px; } }
+.pod-terminal-dialog h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
+.pod-terminal-dialog .actions { display: flex; flex-shrink: 0; gap: 8px; }
+.pod-terminal-toolbar, .pod-terminal-footer { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.pod-terminal-toolbar { margin-bottom: 14px; color: var(--muted); font-size: 13px; }
+.pod-terminal-toolbar label { display: flex; align-items: center; min-width: 0; flex: 0 1 280px; white-space: nowrap; }
+.pod-terminal-toolbar select { min-width: 0; }
+.pod-terminal-footer { justify-content: space-between; }
+.pod-terminal-footer button { flex-shrink: 0; }
+.pod-terminal-console {
+  height: clamp(240px, 52vh, 620px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #20334d;
+  border-radius: 10px;
+  background: #091321;
+  color: #d7e5f7;
+  font: 14px/1.6 "Cascadia Mono", Consolas, monospace;
+  cursor: text;
+  color-scheme: dark;
+}
+.pod-terminal-console:focus-within { border-color: #458dee; box-shadow: 0 0 0 3px #1677ff1a; }
+.pod-terminal-output { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pod-terminal-output > div { margin-bottom: 5px; }
+.pod-terminal-prompt { color: #8ce6c5; }
+.pod-terminal-error { color: #ffad9f; }
+.pod-terminal-command-label { display: flex; gap: 1ch; font: inherit; }
+.pod-terminal-command-label textarea {
+  min-width: 0;
+  min-height: 1.6em;
+  max-height: 25vh;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  background: transparent;
+  color: #f1f7ff;
+  caret-color: #8ce6c5;
+}
+.pod-terminal-command-label textarea::placeholder { color: #96a7bc; }
+@media (max-width: 760px) {
+  .pod-terminal-dialog .modal-heading-row, .pod-terminal-footer { flex-wrap: wrap; gap: 8px; }
+  .pod-terminal-toolbar { align-items: stretch; flex-direction: column; gap: 8px; }
+  .pod-terminal-toolbar label { flex-basis: auto; }
+  .pod-terminal-console { height: max(200px, 40vh); padding: 12px; }
+  .pod-terminal-footer button { margin-left: auto; }
+}
 .resource-diff-dialog { width: min(1500px, 97vw); height: min(92vh, 980px); overflow: hidden; }
 .resource-diff-dialog .modal-form { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .resource-diff-dialog h3 { margin-bottom: 5px; }
@@ -1896,7 +1935,7 @@ dialog::backdrop {
 .audit-detail-overview > div { padding: 12px; border: 1px solid #e4e7ec; border-radius: 9px; background: #f8fafc; }
 .audit-detail-overview span { display: block; margin-bottom: 5px; color: #98a2b3; font-size: 11px; }
 .audit-detail-overview strong { display: block; color: #344054; overflow-wrap: anywhere; }
-.audit-detail-content { min-height: 180px; max-height: 48vh; margin: 0; }
+.audit-detail-content { min-height: 180px; max-height: 48vh; margin: 0; overflow-wrap: anywhere; }
 pre {
   max-height: 60vh;
   overflow: auto;
