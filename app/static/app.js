@@ -1031,121 +1031,295 @@
   var terminalModal = document.getElementById('pod-terminal-modal');
   var terminalContainer = document.getElementById('pod-terminal-container');
   var terminalConsole = document.getElementById('pod-terminal-console');
-  var terminalOutput = document.getElementById('pod-terminal-output');
-  var terminalInput = document.getElementById('pod-terminal-command');
   var terminalState = document.getElementById('pod-terminal-live-state');
-  var terminalRun = document.getElementById('pod-terminal-run');
-  var terminalClear = document.getElementById('pod-terminal-clear');
+  var terminalDisconnect = document.getElementById('pod-terminal-disconnect');
+  var terminalReconnect = document.getElementById('pod-terminal-reconnect');
+  var terminalMaximize = document.getElementById('pod-terminal-maximize');
   var terminalSession = null;
+  var terminalSocket = null;
+  var terminalGeneration = 0;
+  var terminalFontSize = 14;
+  var terminalFit = new FitAddon.FitAddon();
+  var terminalEmulator = new Terminal({
+    cursorBlink: true,
+    convertEol: true,
+    fontFamily: '"Cascadia Mono", Consolas, "Courier New", monospace',
+    fontSize: terminalFontSize,
+    lineHeight: 1.25,
+    scrollback: 5000,
+    theme: {
+      background: '#091321',
+      foreground: '#d7e5f7',
+      cursor: '#8ce6c5',
+      selectionBackground: '#345b83',
+      black: '#091321',
+      red: '#ff7b72',
+      green: '#7ee787',
+      yellow: '#e3b341',
+      blue: '#79c0ff',
+      magenta: '#d2a8ff',
+      cyan: '#76e3ea',
+      white: '#f0f6fc',
+      brightBlack: '#6e7681',
+      brightRed: '#ffa198',
+      brightGreen: '#56d364',
+      brightYellow: '#e3b341',
+      brightBlue: '#a5d6ff',
+      brightMagenta: '#d2a8ff',
+      brightCyan: '#b3f0ff',
+      brightWhite: '#ffffff',
+    },
+  });
+  terminalEmulator.loadAddon(terminalFit);
+  terminalEmulator.open(document.getElementById('pod-terminal-xterm'));
+  terminalEmulator.options.disableStdin = true;
 
-  function setTerminalReady(ready, status) {
-    terminalInput.disabled = terminalRun.disabled = terminalClear.disabled = !ready;
-    terminalInput.parentElement.classList.toggle('hidden', !ready);
-    terminalState.textContent = status;
-    if (ready) terminalInput.focus();
-    terminalConsole.scrollTop = terminalConsole.scrollHeight;
+  function safeTerminalMessage(value) {
+    return String(value).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 500);
   }
-  function writeTerminalLine(message, className) {
-    var line = document.createElement('div');
-    line.className = className || '';
-    line.textContent = message;
-    terminalOutput.appendChild(line);
+  function setTerminalStatus(message, ready) {
+    terminalState.textContent = message;
+    terminalDisconnect.disabled = !terminalSocket || terminalSocket.readyState !== WebSocket.OPEN;
+    terminalReconnect.disabled = !terminalSession || !!terminalSocket ||
+      !terminalContainer.value || !token;
+    terminalContainer.disabled = !terminalSession;
+    terminalEmulator.options.disableStdin = !ready;
+    if (ready) terminalEmulator.focus();
   }
-  function resetTerminal() {
-    if (terminalSession) terminalSession.controller.abort();
+  function terminalResize() {
+    if (!terminalModal.open) return;
+    try {
+      terminalFit.fit();
+      if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && terminalSession && terminalSession.ready) {
+        terminalSocket.send(JSON.stringify({
+          type: 'resize',
+          cols: terminalEmulator.cols,
+          rows: terminalEmulator.rows,
+        }));
+      }
+    } catch (_) {
+      // The terminal may be temporarily hidden while the dialog changes size.
+    }
+  }
+  function closeTerminalSocket(reason) {
+    terminalGeneration += 1;
+    var socket = terminalSocket;
+    terminalSocket = null;
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+      if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN) {
+        try { socket.close(1000, String(reason || 'closed').slice(0, 100)); } catch (_) {}
+      }
+    }
+  }
+  function clearTerminalSession() {
+    closeTerminalSocket('session-ended');
     terminalSession = null;
-    terminalInput.value = '';
-    terminalOutput.textContent = '';
+    terminalContainer.replaceChildren();
+    terminalEmulator.reset();
+    terminalEmulator.options.disableStdin = true;
+    terminalModal.classList.remove('is-terminal-maximized');
+    terminalMaximize.textContent = '最大化';
+    terminalMaximize.setAttribute('aria-pressed', 'false');
+    setTerminalStatus('● 未连接', false);
   }
-  function startTerminalSession(path) {
-    resetTerminal();
-    terminalSession = {
-      path: path, container: terminalContainer.value, controller: new AbortController(),
-      history: [], cursor: 0, draft: '',
+  function fitTerminalSoon() {
+    window.requestAnimationFrame(function () {
+      terminalResize();
+    });
+  }
+  async function loadTerminalContainers(session) {
+    var data;
+    try {
+      data = await api(session.path + '/terminal/containers');
+    } catch (firstError) {
+      // Older servers can still provide the same list through the pod log metadata.
+      data = await api(session.path + '/logs?tail_lines=1');
+    }
+    if (session !== terminalSession || !terminalModal.open) return;
+    var containers = (data.containers || []).filter(function (item) { return item.type === 'container'; });
+    terminalContainer.replaceChildren();
+    containers.forEach(function (item) {
+      terminalContainer.add(new Option(item.name, item.name));
+    });
+    if (!containers.length) throw new Error('Pod 没有可进入的应用容器');
+    terminalContainer.disabled = false;
+    setTerminalStatus('● 已断开', false);
+    terminalReconnect.disabled = false;
+    terminalContainer.focus();
+  }
+  function connectPodTerminal() {
+    var session = terminalSession;
+    if (!session || !terminalModal.open || !terminalContainer.value || !token) return;
+    if (terminalSocket) closeTerminalSocket('reconnecting');
+    var generation = ++terminalGeneration;
+    var socket = new WebSocket(session.wsUrl);
+    terminalSocket = socket;
+    socket.binaryType = 'arraybuffer';
+    session.ready = false;
+    terminalReconnect.disabled = true;
+    terminalDisconnect.disabled = true;
+    terminalEmulator.options.disableStdin = true;
+    setTerminalStatus('● 正在连接', false);
+    socket.onopen = function () {
+      if (socket !== terminalSocket || generation !== terminalGeneration || session !== terminalSession) return;
+      terminalResize();
+      socket.send(JSON.stringify({
+        type: 'open',
+        token: token,
+        container: terminalContainer.value,
+        cols: Math.max(2, terminalEmulator.cols || 80),
+        rows: Math.max(2, terminalEmulator.rows || 24),
+      }));
     };
-    setTerminalReady(!!terminalSession.container, terminalSession.container ? '● 就绪' : '● 正在读取容器');
-    return terminalSession;
+    socket.onmessage = function (event) {
+      if (socket !== terminalSocket || generation !== terminalGeneration || session !== terminalSession) return;
+      if (event.data instanceof ArrayBuffer) {
+        terminalEmulator.write(new Uint8Array(event.data));
+        return;
+      }
+      if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+        event.data.arrayBuffer().then(function (buffer) {
+          if (socket === terminalSocket && generation === terminalGeneration && session === terminalSession) {
+            terminalEmulator.write(new Uint8Array(buffer));
+          }
+        });
+        return;
+      }
+      var packet;
+      try { packet = JSON.parse(String(event.data)); } catch (_) { return; }
+      if (packet.type === 'ready') {
+        session.ready = true;
+        setTerminalStatus('● 已连接', true);
+        fitTerminalSoon();
+      } else if (packet.type === 'error') {
+        session.ready = false;
+        terminalEmulator.write('\r\n\x1b[31m连接错误: ' + safeTerminalMessage(packet.message || '终端连接失败') + '\x1b[0m\r\n');
+        setTerminalStatus('● 连接错误', false);
+        if (socket.readyState === WebSocket.OPEN) socket.close(4001, 'terminal-error');
+      } else if (packet.type === 'exit') {
+        session.ready = false;
+        terminalEmulator.write('\r\n\x1b[33m会话结束: ' + safeTerminalMessage(packet.message || '容器终端已退出') + '\x1b[0m\r\n');
+        setTerminalStatus('● 会话已结束', false);
+        socket.close(1000, 'terminal-exit');
+      }
+    };
+    socket.onerror = function () {
+      if (socket !== terminalSocket || generation !== terminalGeneration || session !== terminalSession) return;
+      session.ready = false;
+      setTerminalStatus('● 连接异常', false);
+    };
+    socket.onclose = function (event) {
+      if (socket !== terminalSocket || generation !== terminalGeneration || session !== terminalSession) return;
+      terminalSocket = null;
+      session.ready = false;
+      var disconnected = event.code === 1000;
+      setTerminalStatus(disconnected ? '● 已断开' : '● 连接中断', false);
+      terminalReconnect.disabled = !terminalContainer.value || !token;
+    };
+  }
+  function terminalWebSocketUrl(namespace, name) {
+    var scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return scheme + '//' + window.location.host + '/api/pods/' +
+      encodeURIComponent(namespace) + '/' + encodeURIComponent(name) + '/terminal';
   }
   window.kpPodTerminal = async function (namespace, name) {
+    clearTerminalSession();
+    terminalSession = {
+      path: '/api/pods/' + encodeURIComponent(namespace) + '/' + encodeURIComponent(name),
+      wsUrl: terminalWebSocketUrl(namespace, name),
+      ready: false,
+    };
     document.getElementById('pod-terminal-title').textContent = 'Pod 容器终端 · ' + namespace + '/' + name;
-    terminalContainer.options.length = 0;
-    terminalContainer.disabled = true;
-    var session = startTerminalSession('/api/pods/' + encodeURIComponent(namespace) + '/' + encodeURIComponent(name));
     if (!terminalModal.open) terminalModal.showModal();
+    fitTerminalSoon();
+    setTerminalStatus('● 正在读取容器', false);
     try {
-      var data = await api(session.path + '/logs?tail_lines=1', { signal: session.controller.signal });
-      if (session !== terminalSession || !terminalModal.open) return;
-      (data.containers || []).forEach(function (item) {
-        if (item.type === 'container') terminalContainer.add(new Option(item.name, item.name));
-      });
-      if (!terminalContainer.options.length) throw new Error('Pod 没有可进入的应用容器');
-      terminalContainer.disabled = false;
-      startTerminalSession(session.path);
+      await loadTerminalContainers(terminalSession);
+      if (terminalModal.open && terminalSession && terminalContainer.value) connectPodTerminal();
     } catch (err) {
-      if (session !== terminalSession || !terminalModal.open) return;
-      writeTerminalLine(err.message, 'pod-terminal-error');
-      setTerminalReady(false, '● 读取容器失败');
+      terminalEmulator.write('\r\n\x1b[31m读取容器失败: ' + safeTerminalMessage(err.message || err) + '\x1b[0m\r\n');
+      setTerminalStatus('● 读取容器失败', false);
     }
   };
   terminalContainer.addEventListener('change', function () {
-    if (terminalSession) startTerminalSession(terminalSession.path);
+    if (!terminalSession) return;
+    closeTerminalSocket('container-changed');
+    terminalEmulator.clear();
+    terminalSession.ready = false;
+    connectPodTerminal();
+  });
+  terminalModal.addEventListener('cancel', function (event) {
+    // Keep Escape available to Bash, Vim and other programs. Use the visible Close button.
+    event.preventDefault();
   });
   terminalModal.addEventListener('close', function () {
-    if (!terminalModal.open) resetTerminal();
+    clearTerminalSession();
   });
-  document.getElementById('pod-terminal-form').addEventListener('submit', async function (event) {
-    event.preventDefault();
-    var session = terminalSession;
-    var command = terminalInput.value.trim();
-    if (!session || !terminalModal.open || terminalInput.disabled || !command) return;
-    session.history.push(command);
-    session.cursor = session.history.length;
-    session.draft = '';
-    terminalInput.value = '';
-    writeTerminalLine('$ ' + command, 'pod-terminal-prompt');
-    setTerminalReady(false, '● 命令执行中');
+  terminalModal.addEventListener('click', function (event) {
+    if (event.target === terminalModal) terminalModal.close();
+  });
+  terminalEmulator.parser.registerOscHandler(777, function (data) {
+    if (!terminalSocket || terminalSocket.readyState !== WebSocket.OPEN || !terminalSession || !terminalSession.ready) return false;
+    var separator = data.indexOf(';');
+    if (separator < 0 || data.slice(0, separator) !== 'KubePilot') return false;
     try {
-      var result = await api(session.path + '/exec', {
-        method: 'POST',
-        signal: session.controller.signal,
-        body: JSON.stringify({ container: session.container, command: command }),
-      });
-      if (session !== terminalSession || !terminalModal.open) return;
-      writeTerminalLine(result.output || '（无输出）');
-      setTerminalReady(true, result.truncated ? '● 命令完成，输出已截断' : '● 命令完成');
-    } catch (err) {
-      if (session !== terminalSession || !terminalModal.open) return;
-      writeTerminalLine(err.message, 'pod-terminal-error');
-      setTerminalReady(true, '● 执行失败');
+      var binary = atob(data.slice(separator + 1));
+      var bytes = Uint8Array.from(binary, function (character) { return character.charCodeAt(0); });
+      var command = new TextDecoder().decode(bytes);
+      terminalSocket.send(JSON.stringify({ type: 'command', command: command }));
+      return true;
+    } catch (_) {
+      return false;
     }
   });
-  terminalConsole.addEventListener('click', function () {
-    if (window.getSelection().isCollapsed) terminalInput.focus();
+  terminalEmulator.onData(function (data) {
+    if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && terminalSession && terminalSession.ready) {
+      terminalSocket.send(JSON.stringify({ type: 'input', data: data }));
+    }
   });
-  terminalClear.onclick = function () {
-    terminalOutput.textContent = '';
-    terminalInput.focus();
+  terminalEmulator.onResize(function (size) {
+    if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && terminalSession && terminalSession.ready) {
+      terminalSocket.send(JSON.stringify({ type: 'resize', cols: size.cols, rows: size.rows }));
+    }
+  });
+  var terminalResizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(fitTerminalSoon) : null;
+  if (terminalResizeObserver) terminalResizeObserver.observe(terminalConsole);
+  document.getElementById('pod-terminal-font-down').onclick = function () {
+    terminalFontSize = Math.max(10, terminalFontSize - 1);
+    terminalEmulator.options.fontSize = terminalFontSize;
+    fitTerminalSoon();
   };
-  terminalInput.addEventListener('keydown', function (event) {
-    var session = terminalSession;
-    if (!session || event.isComposing || event.keyCode === 229 || this.disabled) return;
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      if (!event.repeat) this.form.requestSubmit();
-      return;
-    }
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    if (!session.history.length || event.shiftKey || this.selectionStart !== this.selectionEnd) return;
-    var up = event.key === 'ArrowUp';
-    var remaining = up ? this.value.slice(0, this.selectionStart) : this.value.slice(this.selectionEnd);
-    if (remaining.includes('\n')) return;
-    event.preventDefault();
-    if (session.cursor === session.history.length) session.draft = this.value;
-    session.cursor = Math.max(0, Math.min(session.history.length, session.cursor + (up ? -1 : 1)));
-    this.value = session.history[session.cursor] || session.draft;
-    this.setSelectionRange(this.value.length, this.value.length);
-    terminalConsole.scrollTop = terminalConsole.scrollHeight;
-  });
+  document.getElementById('pod-terminal-font-up').onclick = function () {
+    terminalFontSize = Math.min(30, terminalFontSize + 1);
+    terminalEmulator.options.fontSize = terminalFontSize;
+    fitTerminalSoon();
+  };
+  document.getElementById('pod-terminal-font-reset').onclick = function () {
+    terminalFontSize = 14;
+    terminalEmulator.options.fontSize = terminalFontSize;
+    fitTerminalSoon();
+  };
+  terminalMaximize.onclick = function () {
+    var expanded = terminalModal.classList.toggle('is-terminal-maximized');
+    terminalMaximize.textContent = expanded ? '还原' : '最大化';
+    terminalMaximize.setAttribute('aria-pressed', String(expanded));
+    fitTerminalSoon();
+  };
+  document.getElementById('pod-terminal-clear').onclick = function () {
+    terminalEmulator.clear();
+    terminalEmulator.focus();
+  };
+  terminalDisconnect.onclick = function () {
+    closeTerminalSocket('operator-disconnect');
+    if (terminalSession) terminalSession.ready = false;
+    setTerminalStatus('● 已断开', false);
+    terminalReconnect.disabled = !terminalContainer.value || !token;
+  };
+  terminalReconnect.onclick = connectPodTerminal;
+  document.getElementById('pod-terminal-close').onclick = function () {
+    if (terminalModal.open) terminalModal.close();
+  };
   function stopPodLogPolling() {
     if (podLogTimer) clearInterval(podLogTimer);
     podLogTimer = null;
@@ -3314,6 +3488,9 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
     'user.permissions.update': '分配菜单权限', 'user.permissions.reset': '恢复角色权限',
     'deployment.apply': '更新发布', 'deployment.rollback': '版本回滚',
     'deployment.scale': '调整副本', 'deployment.restart': '重启应用', 'pod.restart': '重启 Pod',
+    'pod.terminal.start': '连接 Pod 终端',
+    'pod.terminal.command': 'Pod 终端命令',
+    'pod.terminal.end': '断开 Pod 终端',
     'pod.exec': 'Pod 终端命令',
     'image.build': '构建镜像', 'image.build.delete': '删除构建记录',
     'build_config.create': '创建构建配置', 'build_config.update': '更新构建配置',

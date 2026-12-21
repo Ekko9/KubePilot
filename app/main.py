@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import difflib
 import hashlib
+import json
 import logging
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -13,7 +15,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import yaml
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, WebSocketException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -544,6 +546,268 @@ def exec_pod_command(
     finally:
         audit(db, request, user, "pod.exec", f"{namespace}/{name}", detail)
         db.commit()
+
+
+def authorize_pod_terminal(token: str) -> User:
+    """Validate one short-lived terminal handshake without keeping a DB session open."""
+    db = SessionLocal()
+    try:
+        user = get_authenticated_user(token=token, db=db)
+        user = get_current_user(user)
+        require_resource_editor(user)
+        if "pods" not in effective_menu_permissions(user):
+            raise HTTPException(status_code=403, detail="当前账号没有 Pod 监控菜单权限")
+        return user
+    finally:
+        db.close()
+
+
+def record_pod_terminal_audit(user: User, action: str, resource: str, detail: dict[str, Any]) -> None:
+    db = SessionLocal()
+    try:
+        db.add(AuditLog(
+            username=user.username,
+            display_name=actor_name(user),
+            action=action,
+            resource=resource,
+            detail=detail,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("pod terminal audit persistence failed")
+    finally:
+        db.close()
+
+
+def _terminal_connection_call(lock: threading.RLock, connection: Any, method: str, *args: Any) -> Any:
+    """Invoke one WSClient operation while holding the session's I/O lock.
+
+    Kubernetes' ``WSClient`` keeps mutable channel buffers and its websocket
+    object in one instance.  The stream implementation is not documented as
+    thread-safe, so every operation, including close, is serialized even when
+    the current event loop happens to await each worker call in sequence.
+    Keeping the lock at the terminal-session scope also protects future
+    background output pumps from racing with stdin or resize messages.
+    """
+    with lock:
+        return getattr(connection, method)(*args)
+
+
+def _terminal_poll(
+    lock: threading.RLock, connection: Any, timeout: float,
+) -> tuple[Any, Any, bool]:
+    """Atomically update and drain all channels from a Kubernetes WSClient."""
+    with lock:
+        connection.update(timeout)
+        error = connection.read_channel(3, 0)
+        # SDK 34.x enables the aggregate buffer by default. Drain it every
+        # poll to preserve stdout/stderr ordering and avoid unbounded growth.
+        output = connection.read_all()
+        is_open = connection.is_open()
+    return output, error, is_open
+
+
+def _terminal_status(error: Any) -> tuple[bool, bool]:
+    """Return whether a Kubernetes exec status frame is successful or failed."""
+    if not error:
+        return False, False
+    if isinstance(error, bytes):
+        error = error.decode("utf-8", "replace")
+    try:
+        status = json.loads(str(error)).get("status")
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        return False, True
+    return status == "Success", status != "Success"
+
+
+@app.get("/api/pods/{namespace}/{name}/terminal/containers")
+def pod_terminal_containers(
+    namespace: str, name: str,
+    user: User = Depends(require_resource_editor),
+):
+    if "pods" not in effective_menu_permissions(user):
+        raise HTTPException(status_code=403, detail="当前账号没有 Pod 监控菜单权限")
+    try:
+        containers = k8s.pod_terminal_containers(namespace, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"containers": containers}
+
+
+@app.websocket("/api/pods/{namespace}/{name}/terminal")
+async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
+    origin = websocket.headers.get("origin", "")
+    host = websocket.headers.get("host", "")
+    forwarded_host = (websocket.headers.get("x-forwarded-host", "").split(",", 1)[0].strip())
+    allowed_hosts = {host, forwarded_host} - {""}
+    if not origin or urlsplit(origin).netloc not in allowed_hosts:
+        raise WebSocketException(code=1008, reason="终端只允许同源访问")
+
+    await websocket.accept()
+    connection = None
+    api_client = None
+    terminal_lock = threading.RLock()
+    user = None
+    target = f"{namespace}/{name}"
+    started_at = datetime.now(timezone.utc)
+    finish_reason = "disconnected"
+    try:
+        try:
+            handshake = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+        except (TimeoutError, ValueError) as exc:
+            raise WebSocketException(code=1008, reason="终端握手无效或超时") from exc
+        if not isinstance(handshake, dict) or handshake.get("type") != "open":
+            raise WebSocketException(code=1008, reason="缺少终端连接请求")
+        raw_token = handshake.get("token", "")
+        container = handshake.get("container", "")
+        cols = _terminal_dimension(handshake.get("cols"), 20, 300, 100)
+        rows = _terminal_dimension(handshake.get("rows"), 5, 100, 30)
+        if not isinstance(raw_token, str) or not raw_token or len(raw_token) > 4096:
+            raise WebSocketException(code=1008, reason="登录已失效")
+        try:
+            user = authorize_pod_terminal(raw_token)
+        except HTTPException as exc:
+            raise WebSocketException(code=1008, reason=exc.detail) from exc
+        try:
+            connection, api_client = await asyncio.to_thread(k8s.open_pod_terminal, namespace, name, container)
+        except ValueError as exc:
+            raise WebSocketException(code=1008, reason=str(exc)) from exc
+
+        await asyncio.to_thread(
+            _terminal_connection_call,
+            terminal_lock,
+            connection,
+            "write_channel",
+            4,
+            json.dumps({"Width": cols, "Height": rows}).encode("utf-8"),
+        )
+        record_pod_terminal_audit(user, "pod.terminal.start", target, {"container": container})
+        await websocket.send_json({"type": "ready"})
+        next_auth_check = asyncio.get_running_loop().time() + 60
+        while websocket.client_state.name == "CONNECTED":
+            if asyncio.get_running_loop().time() >= next_auth_check:
+                try:
+                    authorize_pod_terminal(raw_token)
+                except HTTPException:
+                    finish_reason = "authorization_expired_or_revoked"
+                    await websocket.send_json({"type": "error", "message": "登录状态或终端权限已失效"})
+                    break
+                next_auth_check = asyncio.get_running_loop().time() + 60
+
+            incoming = None
+            try:
+                incoming = await asyncio.wait_for(websocket.receive_text(), timeout=0.04)
+            except TimeoutError:
+                pass
+            except WebSocketDisconnect:
+                finish_reason = "client_disconnected"
+                break
+            if incoming is not None:
+                if len(incoming.encode("utf-8")) > 128 * 1024:
+                    finish_reason = "input_limit_exceeded"
+                    await websocket.send_json({"type": "error", "message": "终端输入帧超过 128 KB"})
+                    break
+                try:
+                    event = json.loads(incoming)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("type") == "input" and isinstance(event.get("data"), str):
+                    await asyncio.to_thread(
+                        _terminal_connection_call,
+                        terminal_lock,
+                        connection,
+                        "write_stdin",
+                        event["data"].encode("utf-8"),
+                    )
+                elif event.get("type") == "resize":
+                    width = _terminal_dimension(event.get("cols"), 20, 300, cols)
+                    height = _terminal_dimension(event.get("rows"), 5, 100, rows)
+                    cols, rows = width, height
+                    await asyncio.to_thread(
+                        _terminal_connection_call,
+                        terminal_lock,
+                        connection,
+                        "write_channel",
+                        4,
+                        json.dumps({"Width": cols, "Height": rows}).encode("utf-8"),
+                    )
+                elif event.get("type") == "command" and isinstance(event.get("command"), str):
+                    command = event["command"][:2000]
+                    if command.strip():
+                        record_pod_terminal_audit(user, "pod.terminal.command", target, {
+                            "container": container,
+                            "command": redact_terminal_command(command),
+                            "command_length": len(command),
+                            "source": "bash-prompt",
+                        })
+
+            try:
+                output, error, is_open = await asyncio.to_thread(
+                    _terminal_poll, terminal_lock, connection, 0.04,
+                )
+                if output:
+                    output_bytes = output.encode("utf-8") if isinstance(output, str) else (output or b"")
+                    await websocket.send_bytes(output_bytes)
+                terminal_success, terminal_failed = _terminal_status(error)
+                if terminal_success:
+                    finish_reason = "shell_exited"
+                    await websocket.send_json({"type": "exit", "message": "容器终端会话已结束"})
+                    break
+                if terminal_failed:
+                    finish_reason = "container_exec_failed"
+                    await websocket.send_json({"type": "error", "message": "容器终端连接失败"})
+                    break
+                if not is_open:
+                    finish_reason = "shell_exited"
+                    break
+            except Exception:
+                finish_reason = "terminal_transport_error"
+                logger.exception("pod terminal transport failed for %s", target)
+                try:
+                    await websocket.send_json({"type": "error", "message": "容器终端连接中断"})
+                except Exception:
+                    pass
+                break
+    except WebSocketDisconnect:
+        finish_reason = "client_disconnected"
+    except WebSocketException as exc:
+        finish_reason = "rejected"
+        try:
+            await websocket.send_json({"type": "error", "message": exc.reason})
+        except Exception:
+            pass
+    finally:
+        if connection is not None:
+            try:
+                await asyncio.to_thread(_terminal_connection_call, terminal_lock, connection, "close")
+            except Exception:
+                logger.debug("pod terminal socket close failed", exc_info=True)
+        if api_client is not None:
+            try:
+                await asyncio.to_thread(api_client.close)
+            except Exception:
+                logger.debug("pod terminal api client close failed", exc_info=True)
+        if user is not None:
+            duration = max(0, round((datetime.now(timezone.utc) - started_at).total_seconds()))
+            record_pod_terminal_audit(user, "pod.terminal.end", target, {
+                "reason": finish_reason,
+                "duration_seconds": duration,
+            })
+        try:
+            if websocket.application_state.name == "CONNECTED":
+                await websocket.close()
+        except Exception:
+            pass
+
+
+def _terminal_dimension(value: Any, minimum: int, maximum: int, fallback: int) -> int:
+    try:
+        return min(maximum, max(minimum, int(value)))
+    except (TypeError, ValueError):
+        return fallback
 
 
 @app.post("/api/pods/{namespace}/{name}/restart")

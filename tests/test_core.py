@@ -241,6 +241,18 @@ def test_pod_terminal_is_permission_gated_and_chart_grants_exec_subresource():
     assert "dayShifts.length - 3" in javascript
 
 
+def test_chart_can_pin_image_digest_while_preserving_ifnotpresent_defaults():
+    values = Path("chart/devops-platform/values.yaml").read_text(encoding="utf-8")
+    deployment = Path("chart/devops-platform/templates/deployment.yaml").read_text(encoding="utf-8")
+    monitor = Path("chart/devops-platform/templates/disk-monitor.yaml").read_text(encoding="utf-8")
+
+    assert 'digest: ""' in values
+    assert 'pullPolicy: IfNotPresent' in values
+    expected = '{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ end }}'
+    assert expected in deployment
+    assert expected in monitor
+
+
 def test_log_viewer_does_not_offer_clipboard_copy():
     template = open("app/templates/index.html", encoding="utf-8").read()
     javascript = open("app/static/app.js", encoding="utf-8").read()

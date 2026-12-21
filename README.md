@@ -232,7 +232,8 @@ ingress:
 | `replicaCount` | `1` | 平台副本数 |
 | `image.repository` | `kubepilot-devops` | 平台镜像仓库 |
 | `image.tag` | `v1.0.0` | 平台镜像版本 |
-| `image.pullPolicy` | `IfNotPresent` | 节点缺少镜像时才拉取。覆盖同名标签时，需先更新各节点的缓存并滚动更新，核对 Pod 的 imageID。 |
+| `image.pullPolicy` | `IfNotPresent` | 节点缺少镜像时才拉取。可同时设置 `image.digest` 将发布锁定到 registry digest，复用标签时不会误用节点中的旧镜像。 |
+| `image.digest` | 空 | 可选 OCI 镜像摘要，例如 `sha256:...`。设置后平台和节点监控 DaemonSet 都使用 `repository:tag@digest`。 |
 | `imagePullSecrets` | `[]` | 私有仓库拉取 Secret |
 | `service.nodePort` | `30088` | 默认节点端口 |
 | `database.*` | - | MySQL 连接参数 |
@@ -275,7 +276,7 @@ ingress:
 
 发布时选择命名空间、Deployment 和镜像，实时查看 rollout、事件和 Pod 日志。选择手工镜像地址会自动带出当前运行镜像并选中 Tag，一般只需输入新 Tag，无需重复填写 Registry、项目和镜像名。发布历史记录操作人、镜像、状态和 Revision。回滚使用下拉框选择可用 Revision，并同时显示镜像和创建时间。
 
-资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 支持实时日志。Pod 监控另提供容器终端，管理员和有资源编辑权限的运维人员可直接输入命令，对运行中的容器逐条执行 shell 命令。该功能依赖 Chart ServiceAccount 的 `pods/exec` create 权限；命令以容器本身的权限运行，且每条命令独立执行、不保留 shell 状态。每次执行的容器、命令、结果和截断状态都会写入审计详情，便于追踪。
+资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 支持实时日志。Pod 监控另提供交互式容器终端，管理员和有资源编辑权限的运维人员可进入运行中的容器，持续输入命令并查看输出。终端支持 Vim/vi 所需的 TTY 按键传递，工具栏可缩小、重置或放大字体、最大化终端区域、清屏、断开和重连，并在窗口变化时同步终端行列数。Bash 通常支持 Tab 补全，完整补全取决于目标镜像是否安装 `bash-completion`；Vim、Bash 和补全程序需要由镜像提供。该功能依赖 Chart ServiceAccount 的 `pods/exec` create 权限，命令以容器本身的权限运行并保留当前 shell 会话状态。系统只在审计中保存会话开始/结束和可识别的 Bash 已提交命令，常见密码和令牌会脱敏，不记录原始按键、Vim 内容或终端输出。请避免在命令中输入凭据。
 
 仅管理员可在“系统管理 → 日志审计”查看终端命令。系统会遮盖常见密码和令牌参数，不记录命令输出。请勿直接输入凭据。旧记录仅有命令长度，无法还原原文。
 

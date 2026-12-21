@@ -4,6 +4,7 @@ fullnameOverride: devops-platform
 image:
   repository: kubepilot-devops
   tag: "v1.0.0"
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []

@@ -51,7 +51,7 @@ spec:
         - operator: Exists
       containers:
         - name: monitor
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}{{ if .Values.image.digest }}@{{ .Values.image.digest }}{{ end }}"
           imagePullPolicy: {{ .Values.diskMonitor.imagePullPolicy }}
           command: ["python", "-m", "app.disk_agent"]
           env:

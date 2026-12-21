@@ -63,7 +63,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - 支持 100～5000 行或全部日志、时间范围、时间戳、2 秒实时跟随、强制刷新、文本筛选、清屏后仅看新日志、自动滚动、自动换行、下载和独立日志区域放大。
 - 关闭弹窗或暂停实时跟随后会停止轮询，避免后台持续请求 Kubernetes API。
 - Pod 监控和资源管理中的 Pod 均提供重启操作。平台采用优雅删除并交由所属控制器重建；没有控制器的独立 Pod 和已完成 Job Pod 会拒绝操作，避免误删。
-- 管理员及拥有资源编辑权限的运维人员可在 Pod 监控中打开运行中容器的终端，直接输入命令并查看输出。每条命令通过 `/bin/sh -lc` 独立执行，不保留目录和环境变量等 shell 状态。平台 ServiceAccount 需要 `pods/exec` 的 `create` 权限（Chart 已包含）。命令以容器自身权限运行。管理员可在“系统管理 → 日志审计”中查看 `pod.exec` 记录的命令、目标容器和执行状态。请避免在命令中输入密码、令牌等敏感信息。
+- 管理员及拥有资源编辑权限的运维人员可在 Pod 监控中打开运行中容器的交互终端。终端会建立带 stdin、stdout 和 TTY 的持续 shell 会话，命令可以保留当前工作目录和环境状态，因此 `vim`/`vi` 的方向键、Esc、保存退出等交互按键可以正常传递。终端工具栏支持字体缩小、重置、放大、终端区域最大化、清屏、断开和重连，窗口大小变化会同步到容器。Bash 镜像通常支持 Tab 补全，精确的命令、路径和参数补全取决于容器是否安装 Bash 与 `bash-completion`，BusyBox `sh` 只提供镜像自身具备的基础能力。Vim、Bash 和补全程序不会由平台注入，目标镜像缺少这些程序时会提示命令不存在。平台 ServiceAccount 需要 `pods/exec` 的 `create` 权限（Chart 已包含）。命令以容器自身的权限运行。管理员可在“系统管理 → 日志审计”中查看终端会话开始/结束和可识别的 Bash 已提交命令，命令正文会进行常见凭据脱敏；不会记录原始按键、Vim 编辑内容或终端输出。请避免在命令中输入密码、令牌等敏感信息。
 
 ### 配置版本对比
 
@@ -196,7 +196,7 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 - `repeat_interval_minutes` 控制持续告警重复发送。
 - Pod/工作负载规则可关联 namespace；节点 CPU、内存、磁盘和节点健康规则不显示无意义的 namespace。
 - 节点健康规则（`node_not_ready`）覆盖 Ready 非 `True`、Ready 条件缺失、节点删除中，以及 `NetworkUnavailable`、`MemoryPressure`、`DiskPressure`、`PIDPressure`、`OutOfDisk` 等异常 Condition；`Unschedulable` 作为上下文展示，不单独触发故障。
-- 平台和节点监控 DaemonSet 共用镜像及标签。两者的拉取策略分别由 `image.pullPolicy` 和 `diskMonitor.imagePullPolicy` 设置，默认均为 `IfNotPresent`。节点已缓存同名同标签镜像时会直接使用本地版本，发布新镜像时建议更新标签。
+- 平台和节点监控 DaemonSet 共用镜像及标签。两者的拉取策略分别由 `image.pullPolicy` 和 `diskMonitor.imagePullPolicy` 设置，默认均为 `IfNotPresent`。可选设置 `image.digest` 锁定 OCI digest，避免固定标签在节点缓存时引用旧镜像。
 - Pod 异常状态识别非 Running、容器等待/异常终止、镜像拉取失败及 Running 但未就绪，阈值由系统固定为 1，界面无需填写。
 - Pod 异常事件和通知包含命名空间、Pod 名、节点、阶段、容器异常项、原因和详情；Job 正常完成的 Succeeded/Completed Pod 自动排除。
 - 可直接关联多个渠道，也可通过订阅关联人员和渠道。

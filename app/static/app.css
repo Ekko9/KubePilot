@@ -1612,53 +1612,30 @@ dialog::backdrop {
 .pod-log-dialog.is-log-expanded .pod-log-heading .actions button:not(#pod-log-expand) { display: none; }
 .pod-log-dialog.is-log-expanded .pod-log-console { flex: 1; }
 .pod-log-dialog.is-log-expanded #pod-log-expand { position: relative; z-index: 1; }
-.pod-terminal-dialog { width: min(1050px, 96vw); max-height: 92vh; }
-.pod-terminal-dialog h3 { margin: 0 0 4px; overflow-wrap: anywhere; }
-.pod-terminal-dialog .actions { display: flex; flex-shrink: 0; gap: 8px; }
-.pod-terminal-toolbar, .pod-terminal-footer { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
-.pod-terminal-toolbar { margin-bottom: 14px; color: var(--muted); font-size: 13px; }
-.pod-terminal-toolbar label { display: flex; align-items: center; min-width: 0; flex: 0 1 280px; white-space: nowrap; }
-.pod-terminal-toolbar select { min-width: 0; }
-.pod-terminal-footer { justify-content: space-between; }
-.pod-terminal-footer button { flex-shrink: 0; }
-.pod-terminal-console {
-  height: clamp(240px, 52vh, 620px);
-  overflow: auto;
-  padding: 16px;
-  border: 1px solid #20334d;
-  border-radius: 10px;
-  background: #091321;
-  color: #d7e5f7;
-  font: 14px/1.6 "Cascadia Mono", Consolas, monospace;
-  cursor: text;
-  color-scheme: dark;
-}
+.pod-terminal-dialog { width: min(1180px, 97vw); height: min(820px, 90vh); max-height: 94vh; overflow: hidden; }
+.pod-terminal-dialog.is-terminal-maximized { width: calc(100vw - 12px); height: calc(100vh - 12px); max-height: none; }
+.pod-terminal-modal-form { box-sizing: border-box; display: flex; height: 100%; min-height: 0; flex-direction: column; padding: 18px; }
+.pod-terminal-heading { align-items: center; gap: 12px; margin-bottom: 12px; }
+.pod-terminal-title-wrap { display: flex; align-items: center; min-width: 180px; gap: 12px; }
+.pod-terminal-title-wrap h3 { margin: 0; overflow-wrap: anywhere; }
+.pod-terminal-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.pod-terminal-actions button { padding: 7px 10px; }
+.pod-terminal-container-label { display: flex; flex: 0 1 210px; align-items: center; gap: 7px; white-space: nowrap; }
+.pod-terminal-container-label select { min-width: 100px; padding: 7px 9px; }
+.pod-terminal-hint { margin: 0 0 10px; color: #64717f; font-size: 12px; line-height: 1.55; }
+.pod-terminal-console { flex: 1; min-height: 0; overflow: hidden; padding: 8px; border: 1px solid #20334d; border-radius: 9px; background: #091321; color-scheme: dark; }
 .pod-terminal-console:focus-within { border-color: #458dee; box-shadow: 0 0 0 3px #1677ff1a; }
-.pod-terminal-output { white-space: pre-wrap; overflow-wrap: anywhere; }
-.pod-terminal-output > div { margin-bottom: 5px; }
-.pod-terminal-prompt { color: #8ce6c5; }
-.pod-terminal-error { color: #ffad9f; }
-.pod-terminal-command-label { display: flex; gap: 1ch; font: inherit; }
-.pod-terminal-command-label textarea {
-  min-width: 0;
-  min-height: 1.6em;
-  max-height: 25vh;
-  field-sizing: content;
-  resize: none;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  background: transparent;
-  color: #f1f7ff;
-  caret-color: #8ce6c5;
-}
-.pod-terminal-command-label textarea::placeholder { color: #96a7bc; }
-@media (max-width: 760px) {
-  .pod-terminal-dialog .modal-heading-row, .pod-terminal-footer { flex-wrap: wrap; gap: 8px; }
-  .pod-terminal-toolbar { align-items: stretch; flex-direction: column; gap: 8px; }
-  .pod-terminal-toolbar label { flex-basis: auto; }
-  .pod-terminal-console { height: max(200px, 40vh); padding: 12px; }
-  .pod-terminal-footer button { margin-left: auto; }
+.pod-terminal-xterm { width: 100%; height: 100%; }
+.pod-terminal-xterm .xterm { height: 100%; }
+.pod-terminal-xterm .xterm-viewport { scrollbar-color: #39506a #091321; }
+.pod-terminal-xterm .xterm-screen canvas { outline: none; }
+@media (max-width: 850px) {
+  .pod-terminal-dialog { width: calc(100vw - 16px); height: min(88vh, 780px); }
+  .pod-terminal-modal-form { padding: 12px; }
+  .pod-terminal-heading { align-items: flex-start; flex-direction: column; }
+  .pod-terminal-actions { width: 100%; justify-content: flex-start; }
+  .pod-terminal-container-label { flex: 1 1 100%; }
+  .pod-terminal-title-wrap { flex-wrap: wrap; }
 }
 .resource-diff-dialog { width: min(1500px, 97vw); height: min(92vh, 980px); overflow: hidden; }
 .resource-diff-dialog .modal-form { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; min-height: 0; }

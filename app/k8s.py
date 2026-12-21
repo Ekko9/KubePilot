@@ -1030,6 +1030,35 @@ class KubernetesService:
             "selected_container": selected,
         }
 
+    def pod_terminal_containers(self, namespace: str, name: str) -> list[dict[str, Any]]:
+        """List application containers that can receive an interactive TTY."""
+        self.load()
+        pod = self.core.read_namespaced_pod(name, namespace)
+        phase = getattr(getattr(pod, "status", None), "phase", None)
+        if phase != "Running":
+            raise ValueError(f"Pod 当前状态为 {phase or 'Unknown'}，只能进入 Running 状态的 Pod")
+        status_groups = (
+            getattr(pod.status, "container_statuses", None) or [],
+            getattr(pod.status, "init_container_statuses", None) or [],
+            getattr(pod.status, "ephemeral_container_statuses", None) or [],
+        )
+        restart_counts = {
+            status.name: status.restart_count or 0
+            for statuses in status_groups for status in statuses
+        }
+        containers = [
+            {
+                "name": item.name,
+                "type": "container",
+                "restart_count": restart_counts.get(item.name, 0),
+            }
+            for item in (getattr(pod.spec, "containers", None) or [])
+            if getattr(item, "name", None)
+        ]
+        if not containers:
+            raise ValueError("Pod 没有可进入的应用容器")
+        return containers
+
     def exec_pod_command(self, namespace: str, name: str, container: str, command: str) -> dict[str, Any]:
         """Run one shell command in a selected running application container."""
         self.load()
@@ -1057,6 +1086,51 @@ class KubernetesService:
         if truncated:
             output = output[:200_000] + "\n\n[输出过长，已截断至 200 KB]"
         return {"output": output, "truncated": truncated}
+
+    def open_pod_terminal(self, namespace: str, name: str, container: str) -> tuple[Any, Any]:
+        """Open an isolated Kubernetes WebSocket TTY for an interactive container shell."""
+        self.load()
+        pod = self.core.read_namespaced_pod(name, namespace)
+        phase = getattr(getattr(pod, "status", None), "phase", None)
+        if phase != "Running":
+            raise ValueError(f"Pod 当前状态为 {phase or 'Unknown'}，只能进入 Running 状态的 Pod")
+        containers = [item.name for item in (getattr(pod.spec, "containers", None) or [])]
+        if container not in containers:
+            raise ValueError("指定容器不存在，或不是 Pod 的应用容器")
+
+        # stream() temporarily replaces api_client.request. Use a dedicated client
+        # here so an interactive terminal cannot interrupt concurrent API requests.
+        api_client = client.ApiClient(configuration=self.api_client.configuration)
+        core_api = client.CoreV1Api(api_client=api_client)
+        shell = (
+            "export TERM=xterm-256color; "
+            "export HISTFILE=/dev/null; "
+            "export PROMPT_COMMAND='if [ -r /etc/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /etc/bash_completion; "
+            "elif [ -r /usr/share/bash-completion/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /usr/share/bash-completion/bash_completion; fi; "
+            "__kp_command=$(history -p '\"'\"'!!'\"'\"'); "
+            "printf \"\033]777;KubePilot;%s\007\" \"$(printf %s \"$__kp_command\" | base64 | tr -d '\\n')\"'; "
+            "if command -v bash >/dev/null 2>&1; then exec bash -i; "
+            "else unset PROMPT_COMMAND; exec sh -i; fi"
+        )
+        try:
+            connection = stream(
+                core_api.connect_get_namespaced_pod_exec,
+                name,
+                namespace,
+                container=container,
+                command=["/bin/sh", "-c", shell],
+                stderr=False,
+                stdin=True,
+                stdout=True,
+                tty=True,
+                _preload_content=False,
+                binary=True,
+                _request_timeout=15,
+            )
+        except Exception:
+            api_client.close()
+            raise
+        return connection, api_client
 
     def restart_pod(self, namespace: str, name: str) -> dict[str, Any]:
         self.load()
