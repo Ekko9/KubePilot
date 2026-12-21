@@ -9,6 +9,7 @@ from typing import Any
 from kubernetes import client, config
 from kubernetes.client import ApiException
 from kubernetes.dynamic import DynamicClient
+from kubernetes.stream import stream
 import yaml
 
 from .config import get_settings
@@ -1028,6 +1029,34 @@ class KubernetesService:
             "containers": containers,
             "selected_container": selected,
         }
+
+    def exec_pod_command(self, namespace: str, name: str, container: str, command: str) -> dict[str, Any]:
+        """Run one shell command in a selected running application container."""
+        self.load()
+        pod = self.core.read_namespaced_pod(name, namespace)
+        phase = getattr(getattr(pod, "status", None), "phase", None)
+        if phase != "Running":
+            raise ValueError(f"Pod 当前状态为 {phase or 'Unknown'}，只能进入 Running 状态的 Pod")
+        containers = [item.name for item in (getattr(pod.spec, "containers", None) or [])]
+        if container not in containers:
+            raise ValueError("指定容器不存在，或不是 Pod 的应用容器")
+        output = stream(
+            self.core.connect_get_namespaced_pod_exec,
+            name,
+            namespace,
+            container=container,
+            command=["/bin/sh", "-lc", command],
+            stderr=True,
+            stdin=False,
+            stdout=True,
+            tty=False,
+            _request_timeout=30,
+        )
+        output = str(output or "")
+        truncated = len(output) > 200_000
+        if truncated:
+            output = output[:200_000] + "\n\n[输出过长，已截断至 200 KB]"
+        return {"output": output, "truncated": truncated}
 
     def restart_pod(self, namespace: str, name: str) -> dict[str, Any]:
         self.load()

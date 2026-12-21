@@ -274,7 +274,7 @@ ingress:
 
 发布时选择命名空间、Deployment 和镜像，实时查看 rollout、事件和 Pod 日志。选择手工镜像地址会自动带出当前运行镜像并选中 Tag，一般只需输入新 Tag，无需重复填写 Registry、项目和镜像名。发布历史记录操作人、镜像、状态和 Revision。回滚使用下拉框选择可用 Revision，并同时显示镜像和创建时间。
 
-资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 额外支持实时日志。
+资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 支持实时日志。Pod 监控另提供容器终端，管理员和有资源编辑权限的运维人员可对运行中的容器逐条执行 shell 命令。该功能依赖 Chart ServiceAccount 的 `pods/exec` create 权限；命令以容器本身的权限运行，且每条命令独立执行、不保留 shell 状态。操作会写入审计记录，但不保留命令正文。
 
 管理员和拥有“资源管理”菜单权限的运维用户可以编辑、保存和回退配置；测试、研发用户拥有该菜单时仅可查看和比较版本。Secret 的查看、保存和回退仍仅限管理员。权限同时在页面和后端接口校验，无需修改数据库或执行 SQL 迁移。
 

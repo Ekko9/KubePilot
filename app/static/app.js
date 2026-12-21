@@ -1004,6 +1004,7 @@
           ')</td><td>' +
           esc(x.node) +
           '</td><td><div class="actions"><button class="action-info" onclick="kpPodLog(\'' + esc(x.namespace) + '\',\'' + esc(x.name) + '\')">日志</button>' +
+          (canEditResources() ? '<button class="action-success" onclick="kpPodTerminal(\'' + esc(x.namespace) + '\',\'' + esc(x.name) + '\')">终端</button>' : '') +
           restartButton + '</div></td></tr>'
         );
       })
@@ -1023,6 +1024,78 @@
       setTimeout(function () { loadPods().catch(function () {}); }, 1500);
     } catch (err) { toast(err.message, true); }
   };
+  var podTerminalTarget = null;
+  var podTerminalHistory = [];
+  var podTerminalHistoryIndex = 0;
+  window.kpPodTerminal = async function (namespace, name) {
+    var modal = document.getElementById('pod-terminal-modal');
+    podTerminalTarget = { namespace: namespace, name: name };
+    podTerminalHistory = [];
+    podTerminalHistoryIndex = 0;
+    document.getElementById('pod-terminal-title').textContent = 'Pod 容器终端 · ' + name;
+    document.getElementById('pod-terminal-command').value = '';
+    document.getElementById('pod-terminal-output').textContent = '正在读取容器...';
+    document.getElementById('pod-terminal-live-state').textContent = '● 正在连接';
+    try {
+      var data = await api('/api/pods/' + encodeURIComponent(namespace) + '/' + encodeURIComponent(name) + '/logs?tail_lines=1');
+      var select = document.getElementById('pod-terminal-container');
+      select.innerHTML = (data.containers || []).filter(function (item) { return item.type === 'container'; })
+        .map(function (item) { return '<option value="' + esc(item.name) + '">' + esc(item.name) + '</option>'; }).join('');
+      if (!select.options.length) throw new Error('Pod 没有可进入的应用容器');
+      document.getElementById('pod-terminal-output').textContent = '容器已就绪。输入命令后按 Enter 执行；每条命令独立执行，不保留 shell 状态。';
+      document.getElementById('pod-terminal-live-state').textContent = '● 已连接';
+      modal.showModal();
+      document.getElementById('pod-terminal-command').focus();
+    } catch (err) { toast(err.message, true); }
+  };
+  document.getElementById('pod-terminal-form').addEventListener('submit', async function (event) {
+    event.preventDefault();
+    if (!podTerminalTarget) return;
+    var commandInput = document.getElementById('pod-terminal-command');
+    var command = commandInput.value.trim();
+    if (!command) return;
+    var button = document.getElementById('pod-terminal-run');
+    var output = document.getElementById('pod-terminal-output');
+    var prefix = output.textContent ? output.textContent + '\n\n' : '';
+    button.disabled = true;
+    document.getElementById('pod-terminal-live-state').textContent = '● 命令执行中';
+    output.textContent = prefix + '$ ' + command + '\n';
+    try {
+      var result = await api('/api/pods/' + encodeURIComponent(podTerminalTarget.namespace) + '/' + encodeURIComponent(podTerminalTarget.name) + '/exec', {
+        method: 'POST',
+        body: JSON.stringify({ container: document.getElementById('pod-terminal-container').value, command: command }),
+      });
+      output.textContent += result.output || '(命令执行完成，无输出)';
+      if (result.truncated) output.textContent += '\n[输出已截断]';
+      podTerminalHistory.push(command);
+      podTerminalHistoryIndex = podTerminalHistory.length;
+      commandInput.value = '';
+      document.getElementById('pod-terminal-live-state').textContent = '● 命令完成';
+    } catch (err) {
+      output.textContent += '执行失败：' + err.message;
+      document.getElementById('pod-terminal-live-state').textContent = '● 执行失败';
+    } finally {
+      output.scrollTop = output.scrollHeight;
+      button.disabled = false;
+      commandInput.focus();
+    }
+  });
+  document.getElementById('pod-terminal-clear').onclick = function () {
+    document.getElementById('pod-terminal-output').textContent = '';
+  };
+  document.getElementById('pod-terminal-command').addEventListener('keydown', function (event) {
+    if (event.key === 'ArrowUp' && podTerminalHistory.length) {
+      event.preventDefault();
+      podTerminalHistoryIndex = Math.max(0, podTerminalHistoryIndex - 1);
+      this.value = podTerminalHistory[podTerminalHistoryIndex];
+      this.setSelectionRange(this.value.length, this.value.length);
+    } else if (event.key === 'ArrowDown' && podTerminalHistory.length) {
+      event.preventDefault();
+      podTerminalHistoryIndex = Math.min(podTerminalHistory.length, podTerminalHistoryIndex + 1);
+      this.value = podTerminalHistory[podTerminalHistoryIndex] || '';
+      this.setSelectionRange(this.value.length, this.value.length);
+    }
+  });
   function stopPodLogPolling() {
     if (podLogTimer) clearInterval(podLogTimer);
     podLogTimer = null;

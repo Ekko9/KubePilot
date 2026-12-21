@@ -23,7 +23,7 @@ from app.k8s import KubernetesService, parse_cpu, parse_memory, pod_health_detai
 from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _build_config_payload, _prune_build_history, _repair_legacy_rollback_records, alert_subscriptions, app, batch_delete_audit_logs, batch_delete_notification_records, change_password, cleanup_orphan_build_jobs, create_user, delete_alert_event, delete_alert_rule, delete_audit_log, delete_build, delete_notification_record, delete_user, incident_detail, login, manifest_diff_rows, notification_records, on_call_shifts, unlock_user, update_alert_subscription, update_incident, update_on_call_shift, user_lock_state, validate_resource_read_access
 from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
 from app.notifications import apply_notification_template, render_channel_message, split_recipients
-from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
+from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, NotificationRecordBatchDelete, OnCallShiftCreate, PodExecRequest, ResourceSaveRequest, UserCreate, UserUpdate
 from app.permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, can_edit_resources, effective_menu_permissions
 from app.security import get_current_user, hash_password, require_admin, require_resource_editor, verify_password
 
@@ -221,6 +221,17 @@ def test_pod_log_viewer_has_headlamp_style_live_controls():
     assert "pod-log-modal').addEventListener('close'" in javascript
     assert ".pod-log-toolbar" in stylesheet
     assert ".pod-log-console" in stylesheet
+
+
+def test_pod_terminal_is_permission_gated_and_chart_grants_exec_subresource():
+    template = Path("app/templates/index.html").read_text(encoding="utf-8")
+    javascript = Path("app/static/app.js").read_text(encoding="utf-8")
+    rbac = Path("chart/devops-platform/templates/rbac.yaml").read_text(encoding="utf-8")
+    assert 'id="pod-terminal-modal"' in template
+    assert "window.kpPodTerminal" in javascript
+    assert "canEditResources() ? '<button class=\"action-success\"" in javascript
+    assert 'resources: ["pods/exec"]' in rbac
+    assert "pod.exec" in Path("app/main.py").read_text(encoding="utf-8")
     assert 'value="0">全部日志' in template
     assert "is-log-expanded" in javascript
     assert "clearBaseline" in javascript
@@ -1637,6 +1648,55 @@ def test_pod_logs_support_container_metadata_and_headlamp_filters():
 
     with pytest.raises(ValueError, match="上一实例日志"):
         k8s.pod_logs("production", "orders-1", "sidecar", previous=True)
+
+
+def test_pod_exec_runs_single_shell_command_in_selected_running_app_container(monkeypatch):
+    pod = SimpleNamespace(
+        spec=SimpleNamespace(containers=[SimpleNamespace(name="app"), SimpleNamespace(name="sidecar")]),
+        status=SimpleNamespace(phase="Running"),
+    )
+    k8s = KubernetesService()
+    k8s._loaded = True
+    k8s.core = Mock()
+    k8s.core.read_namespaced_pod.return_value = pod
+    stream_mock = Mock(return_value="app\n")
+    monkeypatch.setattr("app.k8s.stream", stream_mock)
+
+    result = k8s.exec_pod_command("production", "orders-1", "app", "ps aux")
+
+    assert result == {"output": "app\n", "truncated": False}
+    stream_mock.assert_called_once_with(
+        k8s.core.connect_get_namespaced_pod_exec,
+        "orders-1", "production", container="app",
+        command=["/bin/sh", "-lc", "ps aux"], stderr=True,
+        stdin=False, stdout=True, tty=False, _request_timeout=30,
+    )
+
+
+def test_pod_exec_rejects_nonrunning_pod_and_unknown_container(monkeypatch):
+    k8s = KubernetesService()
+    k8s._loaded = True
+    k8s.core = Mock()
+    k8s.core.read_namespaced_pod.return_value = SimpleNamespace(
+        spec=SimpleNamespace(containers=[SimpleNamespace(name="app")]),
+        status=SimpleNamespace(phase="Pending"),
+    )
+    stream_mock = Mock()
+    monkeypatch.setattr("app.k8s.stream", stream_mock)
+    with pytest.raises(ValueError, match="只能进入 Running"):
+        k8s.exec_pod_command("production", "orders-1", "app", "ps")
+    k8s.core.read_namespaced_pod.return_value.status.phase = "Running"
+    with pytest.raises(ValueError, match="指定容器不存在"):
+        k8s.exec_pod_command("production", "orders-1", "init-db", "ps")
+    stream_mock.assert_not_called()
+
+
+def test_pod_exec_request_validates_command_bounds():
+    assert PodExecRequest(container="app", command="  df -h  ").command == "df -h"
+    with pytest.raises(ValidationError):
+        PodExecRequest(container="app", command="  ")
+    with pytest.raises(ValidationError):
+        PodExecRequest(container="app", command="ps\x00 aux")
 
 
 def test_restart_pod_requires_controller_and_uses_graceful_delete():

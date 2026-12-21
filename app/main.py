@@ -31,7 +31,7 @@ from .k8s import EDITABLE_RESOURCE_TYPES, k8s
 from .models import AlertEvent, AlertRule, AlertRuleTemplate, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationChannel, NotificationRecord, NotificationTemplate, OnCallShift, ResourceRevision, User
 from .notifications import apply_notification_template, dispatch, secret_box
 from .permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, ROLE_LABELS, can_edit_resources, effective_menu_permissions, normalize_role, permission_catalog
-from .schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildRunRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, MenuPermissionUpdate, NotificationRecordBatchDelete, NotificationTemplateCreate, OnCallShiftCreate, ResourceRollbackRequest, ResourceSaveRequest, RollbackRequest, ScaleRequest, TokenResponse, UserCreate, UserUpdate
+from .schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildRunRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, MenuPermissionUpdate, NotificationRecordBatchDelete, NotificationTemplateCreate, OnCallShiftCreate, PodExecRequest, ResourceRollbackRequest, ResourceSaveRequest, RollbackRequest, ScaleRequest, TokenResponse, UserCreate, UserUpdate
 from .security import create_access_token, get_authenticated_user, get_current_user, hash_password, require_admin, require_any_menu, require_menu, require_resource_editor, verify_password
 
 
@@ -493,6 +493,37 @@ def pod_logs(
         "pod": name,
         **result,
     }
+
+
+@app.post("/api/pods/{namespace}/{name}/exec")
+def exec_pod_command(
+    namespace: str, name: str, payload: PodExecRequest, request: Request,
+    user: User = Depends(require_resource_editor), db: Session = Depends(get_db),
+):
+    if "pods" not in effective_menu_permissions(user):
+        raise HTTPException(status_code=403, detail="当前账号没有 Pod 监控菜单权限")
+    try:
+        result = k8s.exec_pod_command(namespace, name, payload.container, payload.command)
+    except ValueError as exc:
+        audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
+            "container": payload.container, "result": "rejected", "reason": str(exc)[:300],
+        })
+        db.commit()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
+            "container": payload.container, "result": "failed", "error_type": type(exc).__name__,
+        })
+        db.commit()
+        raise
+    audit(db, request, user, "pod.exec", f"{namespace}/{name}", {
+        "container": payload.container,
+        "result": "success",
+        "command_length": len(payload.command),
+        "output_truncated": result["truncated"],
+    })
+    db.commit()
+    return result
 
 
 @app.post("/api/pods/{namespace}/{name}/restart")

@@ -88,6 +88,21 @@ class ScaleRequest(BaseModel):
     replicas: int = Field(ge=0, le=500)
 
 
+class PodExecRequest(BaseModel):
+    container: str = Field(min_length=1, max_length=253)
+    command: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("command")
+    @classmethod
+    def validate_command(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("请输入要执行的命令")
+        if "\x00" in value:
+            raise ValueError("命令中不能包含空字符")
+        return value
+
+
 class BuildStep(BaseModel):
     name: str = Field(min_length=1, max_length=50, pattern=r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
     image: str = Field(min_length=1, max_length=600)
