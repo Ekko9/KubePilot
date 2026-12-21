@@ -580,6 +580,20 @@ def record_pod_terminal_audit(user: User, action: str, resource: str, detail: di
         db.close()
 
 
+def record_pod_terminal_command(user: User, resource: str, container: str, command: str) -> bool:
+    """Persist one shell command reported by the Bash prompt hook."""
+    command = command[:2000]
+    if not command.strip():
+        return False
+    record_pod_terminal_audit(user, "pod.terminal.command", resource, {
+        "container": container,
+        "command": redact_terminal_command(command),
+        "command_length": len(command),
+        "source": "bash-prompt",
+    })
+    return True
+
+
 def _terminal_connection_call(lock: threading.RLock, connection: Any, method: str, *args: Any) -> Any:
     """Invoke one WSClient operation while holding the session's I/O lock.
 
@@ -735,14 +749,7 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
                         json.dumps({"Width": cols, "Height": rows}).encode("utf-8"),
                     )
                 elif event.get("type") == "command" and isinstance(event.get("command"), str):
-                    command = event["command"][:2000]
-                    if command.strip():
-                        record_pod_terminal_audit(user, "pod.terminal.command", target, {
-                            "container": container,
-                            "command": redact_terminal_command(command),
-                            "command_length": len(command),
-                            "source": "bash-prompt",
-                        })
+                    record_pod_terminal_command(user, target, container, event["command"])
 
             try:
                 output, error, is_open = await asyncio.to_thread(

@@ -11,7 +11,7 @@ from kubernetes.stream.stream import _websocket_request
 
 from app import k8s as k8s_module
 from app.k8s import KubernetesService
-from app.main import _terminal_connection_call, _terminal_poll
+from app.main import _terminal_connection_call, _terminal_poll, record_pod_terminal_command
 
 
 def _running_pod(*names: str):
@@ -216,6 +216,26 @@ def test_terminal_poll_drains_channels_under_one_lock():
         call.read_all(),
         call.is_open(),
     ]
+
+
+def test_terminal_command_flow_audits_redacted_command_without_output(monkeypatch):
+    from app import main as main_module
+
+    audit = Mock()
+    monkeypatch.setattr(main_module, "record_pod_terminal_audit", audit)
+    user = SimpleNamespace(username="operator")
+
+    assert record_pod_terminal_command(
+        user, "production/orders-1", "web", "curl -u alice:secret https://example.org",
+    ) is True
+    assert record_pod_terminal_command(user, "production/orders-1", "web", "  ") is False
+
+    audit.assert_called_once_with(user, "pod.terminal.command", "production/orders-1", {
+        "container": "web",
+        "command": "curl -u [REDACTED] https://example.org",
+        "command_length": len("curl -u alice:secret https://example.org"),
+        "source": "bash-prompt",
+    })
 
 
 @pytest.mark.parametrize(

@@ -1108,7 +1108,7 @@ class KubernetesService:
             "export PROMPT_COMMAND='if [ -r /etc/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /etc/bash_completion; "
             "elif [ -r /usr/share/bash-completion/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /usr/share/bash-completion/bash_completion; fi; "
             "__kp_command=$(history -p '\"'\"'!!'\"'\"'); "
-            "printf \"\033]777;KubePilot;%s\007\" \"$(printf %s \"$__kp_command\" | base64 | tr -d '\\n')\"'; "
+            "printf \"\\033]777;KubePilot;%s\\007\" \"$(printf %s \"$__kp_command\" | base64 | tr -d '\\n')\"'; "
             "if command -v bash >/dev/null 2>&1; then exec bash -i; "
             "else unset PROMPT_COMMAND; exec sh -i; fi"
         )
