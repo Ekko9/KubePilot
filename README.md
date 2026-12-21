@@ -276,6 +276,19 @@ ingress:
 
 资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 额外支持实时日志。
 
+管理员和拥有“资源管理”菜单权限的运维用户可以编辑、保存和回退配置；测试、研发用户拥有该菜单时仅可查看和比较版本。Secret 的查看、保存和回退仍仅限管理员。权限同时在页面和后端接口校验，无需修改数据库或执行 SQL 迁移。
+
+需要验收资源权限时，可在已配置 `kubectl` 的管理机运行以下脚本。它会创建独立临时命名空间和测试账号，验证各角色读写、Secret 限制、运维保存/回退审计以及撤销菜单权限后的接口拒绝，结束时自动清理测试账号和 Kubernetes 资源：
+
+```bash
+export KUBEPILOT_URL=http://127.0.0.1:30088
+export KUBEPILOT_USERNAME=admin
+read -rsp '管理员密码: ' KUBEPILOT_PASSWORD; echo
+export KUBEPILOT_PASSWORD
+python3 scripts/verify_resource_permissions.py
+unset KUBEPILOT_PASSWORD
+```
+
 ## 12. 服务器监控、告警和通知
 
 节点 DaemonSet 读取宿主机 `/proc` 和挂载路径，直接采集 CPU、内存和磁盘，不依赖 metrics-server。使用者可在服务器监控页面维护挂载目录。

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from .config import get_settings
 from .db import get_db
 from .models import User
-from .permissions import effective_menu_permissions, normalize_role
+from .permissions import can_edit_resources, effective_menu_permissions, normalize_role
 
 
 settings = get_settings()
@@ -66,6 +66,12 @@ def get_current_user(user: User = Depends(get_authenticated_user)) -> User:
 def require_admin(user: User = Depends(get_current_user)) -> User:
     if normalize_role(user.role, user.is_admin) != "admin":
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    return user
+
+
+def require_resource_editor(user: User = Depends(get_current_user)) -> User:
+    if not can_edit_resources(user):
+        raise HTTPException(status_code=403, detail="需要管理员或拥有资源管理菜单权限的运维角色")
     return user
 
 

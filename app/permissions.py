@@ -84,6 +84,11 @@ def effective_menu_permissions(user: Any) -> list[str]:
     return [code for code in ALL_MENU_CODES if code in source and code in allowed]
 
 
+def can_edit_resources(user: Any) -> bool:
+    role = normalize_role(getattr(user, "role", None), bool(getattr(user, "is_admin", False)))
+    return role in {"admin", "operator"} and "resources" in effective_menu_permissions(user)
+
+
 def permission_catalog() -> list[dict[str, Any]]:
     return [
         {

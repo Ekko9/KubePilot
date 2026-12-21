@@ -30,9 +30,9 @@ from .db import Base, SessionLocal, engine, ensure_mysql_database, ensure_schema
 from .k8s import EDITABLE_RESOURCE_TYPES, k8s
 from .models import AlertEvent, AlertRule, AlertRuleTemplate, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationChannel, NotificationRecord, NotificationTemplate, OnCallShift, ResourceRevision, User
 from .notifications import apply_notification_template, dispatch, secret_box
-from .permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, ROLE_LABELS, effective_menu_permissions, normalize_role, permission_catalog
+from .permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, ROLE_LABELS, can_edit_resources, effective_menu_permissions, normalize_role, permission_catalog
 from .schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildRunRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, MenuPermissionUpdate, NotificationRecordBatchDelete, NotificationTemplateCreate, OnCallShiftCreate, ResourceRollbackRequest, ResourceSaveRequest, RollbackRequest, ScaleRequest, TokenResponse, UserCreate, UserUpdate
-from .security import create_access_token, get_authenticated_user, get_current_user, hash_password, require_admin, require_any_menu, require_menu, verify_password
+from .security import create_access_token, get_authenticated_user, get_current_user, hash_password, require_admin, require_any_menu, require_menu, require_resource_editor, verify_password
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1761,7 +1761,7 @@ def k8s_resource_detail(
     validate_resource_type(api_version, kind)
     validate_resource_read_access(user, kind)
     return resource_detail_response(
-        db, namespace, api_version, kind, name, allow_write=user.is_admin,
+        db, namespace, api_version, kind, name, allow_write=can_edit_resources(user),
     )
 
 
@@ -1769,9 +1769,10 @@ def k8s_resource_detail(
 def save_k8s_resource(
     namespace: str, api_version: str, kind: str, name: str,
     payload: ResourceSaveRequest, request: Request,
-    user: User = Depends(require_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_resource_editor), db: Session = Depends(get_db),
 ):
     validate_resource_type(api_version, kind)
+    validate_resource_read_access(user, kind)
     try:
         manifest = yaml.safe_load(payload.content)
     except yaml.YAMLError as exc:
@@ -1841,9 +1842,10 @@ def diff_k8s_resource(
 def rollback_k8s_resource(
     namespace: str, api_version: str, kind: str, name: str,
     payload: ResourceRollbackRequest, request: Request,
-    user: User = Depends(require_admin), db: Session = Depends(get_db),
+    user: User = Depends(require_resource_editor), db: Session = Depends(get_db),
 ):
     validate_resource_type(api_version, kind)
+    validate_resource_read_access(user, kind)
     current = k8s.get_namespaced_resource(namespace, api_version, kind, name)["manifest"]
     revisions = db.scalars(
         resource_revision_query(namespace, api_version, kind, name)

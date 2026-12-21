@@ -5,6 +5,9 @@
   var currentDisplayName = localStorage.getItem('kp_display_name') || currentUsername;
   var currentRole = localStorage.getItem('kp_role') || (currentIsAdmin ? 'admin' : 'operator');
   var currentPermissions = JSON.parse(localStorage.getItem('kp_permissions') || '[]');
+  function canEditResources() {
+    return currentIsAdmin || (currentRole === 'operator' && currentPermissions.indexOf('resources') !== -1);
+  }
   var displayTimezone = document.body.dataset.timezone || 'Asia/Shanghai';
   var passwordPolicyHint = '至少 8 位，并包含大写字母、小写字母、数字和特殊字符（空格不算特殊字符）。';
   function passwordPolicyError(password) {
@@ -1660,7 +1663,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
             '</strong></td><td>' + esc(item.summary || '—') + '</td><td><div class="tags">' +
             (labels || '<span class="muted">无</span>') + '</div></td><td>' + esc(formatDate(item.created_at)) +
             '</td><td><div class="actions">' + podLogButton + podRestartButton + '<button class="action-edit" onclick="kpOpenResource(\'' + esc(item.name) + '\')">' +
-            (currentIsAdmin ? '查看 / 编辑' : '查看') + '</button></div></td></tr>';
+            (canEditResources() ? '查看 / 编辑' : '查看') + '</button></div></td></tr>';
         }).join('')
       : '<tr><td colspan="6" class="muted">当前类型暂无资源</td></tr>';
   }
@@ -1673,9 +1676,9 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
   function renderResourceDetail(data) {
     var editor = document.getElementById('resource-editor-content');
     editor.value = data.content;
-    editor.readOnly = !currentIsAdmin;
-    document.getElementById('resource-save-button').classList.toggle('hidden', !currentIsAdmin);
-    document.getElementById('resource-rollback-button').classList.toggle('hidden', !currentIsAdmin);
+    editor.readOnly = !data.editable;
+    document.getElementById('resource-save-button').classList.toggle('hidden', !canEditResources());
+    document.getElementById('resource-rollback-button').classList.toggle('hidden', !canEditResources());
     document.getElementById('resource-save-button').disabled = !data.editable;
     document.getElementById('resource-diff-button').disabled = !data.can_compare;
     document.getElementById('resource-rollback-button').disabled = !data.can_rollback;
@@ -1700,7 +1703,7 @@ return '<div class="artifact-card build-config-card"><div class="build-config-ma
       var data = await api('/api/k8s/resource?' + resourceQuery({ name: name }));
       document.getElementById('resource-editor-title').textContent = type.kind + ' / ' + name;
       document.getElementById('resource-editor-meta').textContent = currentResource.namespace + ' · ' + type.api_version +
-        (currentIsAdmin ? '' : ' · 只读');
+        (data.editable ? '' : ' · 只读');
       renderResourceDetail(data);
       document.getElementById('resource-editor-modal').showModal();
     } catch (err) { toast(err.message, true); }

@@ -24,8 +24,8 @@ from app.main import DEFAULT_NOTIFICATION_TEMPLATES, STATIC_ASSET_VERSION, _buil
 from app.models import AlertEvent, AlertRule, AlertSubscription, AuditLog, BuildConfiguration, BuildScript, DeploymentRecord, ImageBuild, IncidentActivity, NotificationRecord, NotificationTemplate, OnCallShift, User
 from app.notifications import apply_notification_template, render_channel_message, split_recipients
 from app.schemas import AlertRuleCreate, AlertRuleTemplateCreate, AlertSubscriptionCreate, AuditLogBatchDelete, BuildConfigurationCreate, BuildRequest, BuildScriptCreate, ChangePasswordRequest, ChannelCreate, DeployRequest, DiskMonitorConfig, IncidentUpdate, LoginRequest, NotificationRecordBatchDelete, OnCallShiftCreate, ResourceSaveRequest, UserCreate, UserUpdate
-from app.permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, effective_menu_permissions
-from app.security import get_current_user, hash_password, require_admin, verify_password
+from app.permissions import ALL_MENU_CODES, ROLE_DEFAULT_PERMISSIONS, can_edit_resources, effective_menu_permissions
+from app.security import get_current_user, hash_password, require_admin, require_resource_editor, verify_password
 
 
 def test_cpu_quantities():
@@ -495,7 +495,7 @@ def test_subscription_notification_and_on_call_reads_allow_regular_users_but_wri
     assert "require_admin" in dependency_names("/api/on-call-shifts/{shift_id}", "DELETE")
 
 
-def test_resource_management_reads_allow_regular_users_but_writes_require_admin():
+def test_resource_management_edits_allow_admin_and_resource_enabled_operator_only():
     def dependency_names(path: str, method: str) -> set[str]:
         route = next(item for item in app.routes if getattr(item, "path", "") == path and method in getattr(item, "methods", set()))
         return {dependency.call.__name__ for dependency in route.dependant.dependencies}
@@ -504,19 +504,39 @@ def test_resource_management_reads_allow_regular_users_but_writes_require_admin(
     assert "require_menu_resources" in dependency_names("/api/k8s/resources", "GET")
     assert "require_menu_resources" in dependency_names("/api/k8s/resource", "GET")
     assert "require_menu_resources" in dependency_names("/api/k8s/resource/diff", "POST")
-    assert "require_admin" in dependency_names("/api/k8s/resource", "PUT")
-    assert "require_admin" in dependency_names("/api/k8s/resource/rollback", "POST")
+    assert "require_resource_editor" in dependency_names("/api/k8s/resource", "PUT")
+    assert "require_resource_editor" in dependency_names("/api/k8s/resource/rollback", "POST")
 
     template = open("app/templates/index.html", encoding="utf-8").read()
     javascript = open("app/static/app.js", encoding="utf-8").read()
     assert '<button data-page="resources">资源管理</button>' in template
-    assert "editor.readOnly = !currentIsAdmin" in javascript
-    assert "resource-save-button').classList.toggle('hidden', !currentIsAdmin)" in javascript
+    assert "editor.readOnly = !data.editable" in javascript
+    assert "resource-save-button').classList.toggle('hidden', !canEditResources())" in javascript
 
-    regular_user = User(username="viewer", password_hash="hash", is_admin=False)
-    validate_resource_read_access(regular_user, "ConfigMap")
+    operator = User(
+        username="operator", password_hash="hash", role="operator", is_admin=False,
+        menu_permissions=["resources"],
+    )
+    tester = User(
+        username="tester", password_hash="hash", role="tester", is_admin=False,
+        menu_permissions=["resources"],
+    )
+    admin = User(username="admin", password_hash="hash", role="admin", is_admin=True)
+    assert can_edit_resources(operator)
+    assert require_resource_editor(operator) is operator
+    assert can_edit_resources(admin)
+    assert require_resource_editor(admin) is admin
+    assert not can_edit_resources(tester)
+    with pytest.raises(HTTPException, match="运维角色"):
+        require_resource_editor(tester)
+    operator.menu_permissions = []
+    assert not can_edit_resources(operator)
+    with pytest.raises(HTTPException, match="运维角色"):
+        require_resource_editor(operator)
+
+    validate_resource_read_access(operator, "ConfigMap")
     with pytest.raises(HTTPException, match="Secret 配置仅管理员可查看"):
-        validate_resource_read_access(regular_user, "Secret")
+        validate_resource_read_access(operator, "Secret")
 
 
 def test_admin_can_update_subscription_and_on_call_shift():
