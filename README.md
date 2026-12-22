@@ -276,9 +276,17 @@ ingress:
 
 发布时选择命名空间、Deployment 和镜像，实时查看 rollout、事件和 Pod 日志。选择手工镜像地址会自动带出当前运行镜像并选中 Tag，一般只需输入新 Tag，无需重复填写 Registry、项目和镜像名。发布历史记录操作人、镜像、状态和 Revision。回滚使用下拉框选择可用 Revision，并同时显示镜像和创建时间。
 
-资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本；Pod 支持实时日志。Pod 监控另提供交互式容器终端，管理员和有资源编辑权限的运维人员可进入运行中的容器，持续输入命令并查看输出。终端支持 Vim/vi 所需的 TTY 按键传递，工具栏可缩小、重置或放大字体、最大化终端区域、清屏、断开和重连，并在窗口变化时同步终端行列数。Bash 通常支持 Tab 补全，完整补全取决于目标镜像是否安装 `bash-completion`；Vim、Bash 和补全程序需要由镜像提供。该功能依赖 Chart ServiceAccount 的 `pods/exec` create 权限，命令以容器本身的权限运行并保留当前 shell 会话状态。系统只在审计中保存会话开始/结束和可识别的 Bash 已提交命令，常见密码和令牌会脱敏，不记录原始按键、Vim 内容或终端输出。请避免在命令中输入凭据。
+资源管理支持 Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Secret、PVC、Job、CronJob。保存前记录旧 YAML，可比较差异和回退历史版本。Pod 支持实时日志。
 
-仅管理员可在“系统管理 → 日志审计”查看终端命令。系统会遮盖常见密码和令牌参数，不记录命令输出。请勿直接输入凭据。旧记录仅有命令长度，无法还原原文。
+### Pod 交互终端
+
+管理员及同时拥有“Pod 监控”和“资源管理”菜单权限的运维人员可在“Pod 监控”中选择运行中的容器，打开终端。命令以容器自身的权限运行，同一会话会保留工作目录和环境变量。平台 ServiceAccount 需要 `pods/exec` 的 `get` 和 `create` 权限。使用反向代理时请启用 WebSocket 转发。
+
+工具栏可调整或重置字体大小、最大化或还原终端、清屏、断开和重连。终端会把窗口尺寸和按键传给容器。使用 Vim 或 vi 前请确认镜像已安装对应编辑器。Bash 支持常用的 Tab 补全，命令参数补全可能需要安装 `bash-completion`。
+
+仅管理员可在“系统管理 → 日志审计”查看会话起止和已识别的 Bash 命令。后端根据 Bash 返回的提示符识别命令，不记录原始按键、Vim 编辑内容或终端输出。常见敏感参数会脱敏，请勿在命令中输入凭据。审计范围见 [功能说明](docs/FUNCTIONS.md#9-操作审计)。
+
+### 资源权限验收
 
 管理员和拥有“资源管理”菜单权限的运维用户可以编辑、保存和回退配置；测试、研发用户拥有该菜单时仅可查看和比较版本。Secret 的查看、保存和回退仍仅限管理员。权限同时在页面和后端接口校验，无需修改数据库或执行 SQL 迁移。
 
@@ -334,6 +342,48 @@ curl -fsS http://<节点IP>:30088/readyz
 ```
 
 `healthz` 验证进程存活，`readyz` 同时验证数据库和 Kubernetes API 依赖。上线后按 `docs/FUNCTIONS.md` 的验收清单检查登录、资源、构建、发布、回滚和通知。
+
+### 在线 API 回归
+
+在已配置 `kubectl` 的管理机上，先确认当前集群与待测平台一致。以下 Bash 示例使用独立的测试命名空间。请将两处示例镜像改成集群可以拉取的两个不同版本，两者都需要提供 `/bin/sh` 和 `sleep`。私有仓库需要在测试命名空间内配置拉取权限。
+
+```bash
+kubectl config current-context
+# 在单独的终端运行，测试结束后按 Ctrl+C 停止
+kubectl -n devops-platform port-forward svc/devops-platform 30088:8080
+```
+
+在项目根目录执行以下命令。脚本会更新测试 Deployment 的镜像、回滚、扩缩容并重启，还会覆盖并回退测试 ConfigMap。请只使用专用测试资源。
+
+```bash
+(
+  set -eu
+  export KUBEPILOT_URL=http://127.0.0.1:30088
+  export KUBEPILOT_USERNAME=admin
+  export KUBEPILOT_TEST_NAMESPACE="kubepilot-regression-$(date +%s)"
+  export KUBEPILOT_TEST_DEPLOYMENT=release-smoke
+  export KUBEPILOT_TEST_CONFIGMAP=resource-smoke
+  initial_image=registry.example.com/team/smoke:v1
+  export KUBEPILOT_CURRENT_IMAGE=registry.example.com/team/smoke:v2
+  ns="$KUBEPILOT_TEST_NAMESPACE"
+  kubectl create namespace "$ns"
+  trap 'unset KUBEPILOT_PASSWORD; kubectl delete namespace "$ns" --wait=true --timeout=120s || exit 1' EXIT
+  kubectl -n "$ns" create configmap "$KUBEPILOT_TEST_CONFIGMAP" --from-literal=regression=initial
+  kubectl -n "$ns" create deployment "$KUBEPILOT_TEST_DEPLOYMENT" --image="$initial_image" \
+    -- /bin/sh -c 'echo smoke-ready && exec sleep 3600'
+  kubectl -n "$ns" rollout status deployment/"$KUBEPILOT_TEST_DEPLOYMENT" --timeout=120s
+  read -rsp '管理员密码: ' KUBEPILOT_PASSWORD
+  echo
+  export KUBEPILOT_PASSWORD
+  python3 scripts/online_regression.py
+)
+```
+
+`KUBEPILOT_CURRENT_IMAGE` 是升级目标。测试要求初始 Deployment 有一个已就绪的单容器副本并保留至少一个历史 Revision。成功时 `REGRESSION_SUMMARY` 中 `failed` 为 0，升级和回滚均有执行 ID。清理临时业务对象失败会返回非零退出码，请根据输出中的对象 ID 核查。示例退出时删除本次创建的命名空间，平台会保留发布历史、资源版本和审计记录。
+
+脚本验证单次命令执行、构建配置和五种通知渠道的配置，不执行真实镜像构建或对外发送通知。交互终端、实际构建及通知投递请按[功能验收清单](docs/FUNCTIONS.md#12-验收清单)单独验证。
+
+### 演示数据
 
 需要在验收环境查看多人排班、故障流转和通知记录的完整展示效果时，可在已配置数据库连接的源码目录执行：
 

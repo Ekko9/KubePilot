@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Non-destructive online API regression suite for KubePilot.
+"""Online API regression suite for a disposable KubePilot test namespace.
 
 The caller supplies credentials through environment variables and prepares an
-isolated Kubernetes namespace plus a ConfigMap and Deployment fixture.
-All database objects created here use a unique ``regression-`` prefix and are
-removed in ``finally`` blocks.
+isolated Kubernetes namespace plus a ConfigMap and a single-replica Deployment.
+The suite changes both fixtures. The caller removes the namespace afterwards.
+Temporary business objects are removed in finally blocks. Audit, release and
+resource version history are retained.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 import time
 import urllib.error
@@ -21,14 +23,10 @@ from datetime import datetime, timedelta, timezone
 
 BASE_URL = os.environ.get("KUBEPILOT_URL", "http://127.0.0.1:30088").rstrip("/")
 USERNAME = os.environ.get("KUBEPILOT_USERNAME", "admin")
-PASSWORD = os.environ["KUBEPILOT_PASSWORD"]
 TEST_NAMESPACE = os.environ.get("KUBEPILOT_TEST_NAMESPACE", "kubepilot-regression")
 TEST_DEPLOYMENT = os.environ.get("KUBEPILOT_TEST_DEPLOYMENT", "release-smoke")
 TEST_CONFIGMAP = os.environ.get("KUBEPILOT_TEST_CONFIGMAP", "resource-smoke")
-CURRENT_IMAGE = os.environ.get(
-    "KUBEPILOT_CURRENT_IMAGE",
-    "registry.example.com/team/kubepilot-devops:v1.0.0",
-)
+CURRENT_IMAGE = os.environ.get("KUBEPILOT_CURRENT_IMAGE", "").strip()
 SUFFIX = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
 TOKEN = ""
 RESULTS: list[dict] = []
@@ -83,10 +81,18 @@ def check(name: str, callback):
 
 
 def cleanup(method: str, path: str):
+    # Keep cleaning up the remaining objects even if one deletion fails.
+    started = time.monotonic()
     try:
-        request(method, path)
+        response = request(method, path)
+        if not response or response.get("deleted") != int(path.rsplit("/", 1)[1]):
+            raise AssertionError("API did not confirm deletion of the requested ID")
     except Exception as exc:
-        print(f"CLEANUP-WARN {method} {path}: {exc}", flush=True)
+        RESULTS.append({
+            "name": f"cleanup {method} {path}", "status": "failed",
+            "seconds": round(time.monotonic() - started, 2), "detail": str(exc),
+        })
+        print(f"FAIL cleanup {method} {path}: {exc}", flush=True)
 
 
 def wait_release(execution_id: int, timeout=180):
@@ -100,20 +106,100 @@ def wait_release(execution_id: int, timeout=180):
     raise AssertionError(f"release #{execution_id} timed out: {latest}")
 
 
-def wait_build(build_id: int, timeout=420):
+def get_test_deployment():
+    deployments = request("GET", f"/api/deployments?namespace={TEST_NAMESPACE}")
+    for item in deployments:
+        if item["namespace"] == TEST_NAMESPACE and item["name"] == TEST_DEPLOYMENT:
+            return item
+    raise AssertionError(f"missing test Deployment {TEST_NAMESPACE}/{TEST_DEPLOYMENT}")
+
+
+def ready_test_pods():
+    return [
+        pod for pod in request("GET", f"/api/pods?namespace={TEST_NAMESPACE}")
+        if pod["namespace"] == TEST_NAMESPACE and pod["name"].startswith(TEST_DEPLOYMENT + "-")
+        and pod["phase"] == "Running" and pod["ready"] == "1/1"
+    ]
+
+
+def wait_ready_test_pod(previous_names=(), timeout=90):
     deadline = time.monotonic() + timeout
-    latest = None
     while time.monotonic() < deadline:
-        latest = request("GET", f"/api/builds/{build_id}")
-        if latest["status"] in {"succeeded", "failed"}:
+        pods = [pod for pod in ready_test_pods() if pod["name"] not in previous_names]
+        if pods:
+            return max(pods, key=lambda item: item["created_at"])
+        time.sleep(2)
+    raise AssertionError("no new ready single-container test pod")
+
+
+def wait_deployment(image: str, min_revision: int, replicas: int = 1, timeout=90):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        latest = get_test_deployment()
+        if (
+            latest["image"] == image and latest["revision"] >= min_revision
+            and all(latest[key] == replicas for key in (
+                "replicas", "updated_replicas", "ready_replicas", "available_replicas",
+            ))
+        ):
             return latest
-        time.sleep(3)
-    raise AssertionError(f"build #{build_id} timed out: {latest}")
+        time.sleep(2)
+    raise AssertionError(f"{TEST_DEPLOYMENT} did not reach revision >= {min_revision} "
+                         f"with {replicas} ready replica(s) of {image}")
+
+
+def upgrade_and_rollback():
+    before = get_test_deployment()
+    if not CURRENT_IMAGE or before["image"] == CURRENT_IMAGE:
+        raise AssertionError("KUBEPILOT_CURRENT_IMAGE must differ from the initial fixture image")
+    if before["replicas"] != 1 or before["ready_replicas"] != 1 or before["revision"] < 1:
+        raise AssertionError("test Deployment must start with one ready replica and a revision")
+    base = f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}"
+    run = request("POST", "/api/deployments", {
+        "namespace": TEST_NAMESPACE, "name": TEST_DEPLOYMENT, "image": CURRENT_IMAGE,
+    })
+    completed = wait_release(run["execution_id"])
+    assert completed["status"] == "succeeded", "upgrade did not succeed"
+    assert completed["image"] == CURRENT_IMAGE, "upgrade returned the wrong image"
+    assert completed["events"], "rollout must expose Kubernetes events"
+    assert "container_logs" in completed, "rollout status must expose the container log stream"
+    upgraded = wait_deployment(CURRENT_IMAGE, before["revision"] + 1)
+    revisions = request("GET", base + "/revisions")
+    assert revisions["current_revision"] == upgraded["revision"]
+    target = next((item for item in revisions["items"]
+                   if item["revision"] == before["revision"] and item["image"] == before["image"]), None)
+    if not target:
+        raise AssertionError("original image and revision missing from rollback candidates")
+    rollback = request("POST", base + "/rollback", {"revision": target["revision"]})
+    assert rollback["target_image"] == before["image"]
+    assert rollback["target_revision"] == before["revision"]
+    rolled_back = wait_release(rollback["execution_id"])
+    assert rolled_back["status"] == "succeeded", "rollback did not succeed"
+    assert rolled_back["image"] == before["image"], "rollback returned the wrong image"
+    restored = wait_deployment(before["image"], upgraded["revision"] + 1)
+    return {
+        "upgrade_execution": run["execution_id"], "rollback_execution": rollback["execution_id"],
+        "initial_revision": before["revision"], "upgrade_revision": upgraded["revision"],
+        "rollback_revision": restored["revision"], "restored_image": restored["image"],
+    }
+
+
+def verify_configmap_rollback(detail_query: str):
+    rolled = request("POST", "/api/k8s/resource/rollback?" + detail_query, {"version": None})
+    assert rolled["history"] and rolled["history"][0]["action"] == "rollback"
+    assert rolled["manifest"]["data"]["regression"] == "first", "rollback returned incorrect data"
+    live = request("GET", "/api/k8s/resource?" + detail_query)
+    assert live["manifest"]["data"]["regression"] == "first", "ConfigMap was not restored"
+    return len(rolled["history"])
 
 
 def main() -> int:
     global TOKEN
-    login = request("POST", "/api/auth/login", {"username": USERNAME, "password": PASSWORD})
+    if not __debug__:
+        raise SystemExit("Run the regression suite with Python assertions enabled")
+    if not CURRENT_IMAGE:
+        raise SystemExit("Set KUBEPILOT_CURRENT_IMAGE to a different, pullable test image")
+    login = request("POST", "/api/auth/login", {"username": USERNAME, "password": os.environ["KUBEPILOT_PASSWORD"]})
     TOKEN = login["access_token"]
     print(f"Authenticated as {login['username']} (admin={login['is_admin']})", flush=True)
 
@@ -140,77 +226,24 @@ def main() -> int:
     check("prometheus metrics", lambda: urllib.request.urlopen(BASE_URL + "/metrics", timeout=60).status)
 
     def release_flow():
-        before = next(
-            item for item in request("GET", f"/api/deployments?namespace={TEST_NAMESPACE}")
-            if item["name"] == TEST_DEPLOYMENT
-        )
-        run = request("POST", "/api/deployments", {
-            "namespace": TEST_NAMESPACE, "name": TEST_DEPLOYMENT, "image": CURRENT_IMAGE,
-        })
-        completed = wait_release(run["execution_id"])
-        assert completed["status"] == "succeeded", completed
-        assert completed["events"], "rollout must expose Kubernetes events"
-        assert "container_logs" in completed, "rollout status must expose the container log stream"
-        revisions = request("GET", f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}/revisions")
-        target = next((item for item in revisions["items"] if item["image"] == before["image"]), None)
-        rollback_execution = None
-        if target:
-            rollback = request(
-                "POST", f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}/rollback",
-                {"revision": target["revision"]},
-            )
-            rolled_back = wait_release(rollback["execution_id"])
-            assert rolled_back["status"] == "succeeded", rolled_back
-            rollback_execution = rollback["execution_id"]
-        request("POST", f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}/scale", {"replicas": 2})
-        request("POST", f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}/scale", {"replicas": 1})
-        request("POST", f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}/restart", {})
-        pods = []
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            pods = [
-                item for item in request("GET", "/api/pods")
-                if item["namespace"] == TEST_NAMESPACE and item["phase"] == "Running"
-                and str(item.get("ready", "")).startswith("1/")
-            ]
-            if pods:
-                break
-            time.sleep(2)
-        assert pods, "release smoke running pod missing"
-        logs = None
-        last_log_error = None
-        for _ in range(10):
-            current_pods = [
-                item for item in request("GET", "/api/pods")
-                if item["namespace"] == TEST_NAMESPACE and item["phase"] == "Running"
-                and str(item.get("ready", "")).startswith("1/")
-            ]
-            if not current_pods:
-                time.sleep(2)
-                continue
-            try:
-                logs = request("GET", f"/api/pods/{TEST_NAMESPACE}/{current_pods[0]['name']}/logs?tail_lines=20")
-                break
-            except AssertionError as exc:
-                if "HTTP 404" not in str(exc):
-                    raise
-                last_log_error = exc
-                time.sleep(2)
-        if logs is None:
-            raise AssertionError(f"pod logs were not available after restart: {last_log_error}")
+        result = upgrade_and_rollback()
+        base = f"/api/deployments/{TEST_NAMESPACE}/{TEST_DEPLOYMENT}"
+        revision = result["rollback_revision"]
+        for count in (2, 1):
+            request("POST", base + "/scale", {"replicas": count})
+            wait_deployment(result["restored_image"], revision, count)
+        previous_names = {pod["name"] for pod in ready_test_pods()}
+        request("POST", base + "/restart", {})
+        wait_deployment(result["restored_image"], revision + 1)
+        pod = wait_ready_test_pod(previous_names)
+        logs = request("GET", f"/api/pods/{TEST_NAMESPACE}/{pod['name']}/logs?tail_lines=20")
         assert "logs" in logs
-        return {"upgrade_execution": run["execution_id"], "rollback_execution": rollback_execution}
+        return result
 
     check("rolling upgrade, live status, rollback, scale, restart and pod logs", release_flow)
 
     def terminal_audit_flow():
-        pods = [
-            pod for pod in request("GET", f"/api/pods?namespace={TEST_NAMESPACE}")
-            if pod["namespace"] == TEST_NAMESPACE and pod["name"].startswith(TEST_DEPLOYMENT + "-")
-            and pod["phase"] == "Running" and pod["ready"] == "1/1"
-        ]
-        assert pods, "no ready test pod for terminal audit"
-        pod = max(pods, key=lambda item: item["created_at"])
+        pod = wait_ready_test_pod()
         target = f"{TEST_NAMESPACE}/{pod['name']}"
         logs = request("GET", f"/api/pods/{target}/logs?tail_lines=1")
         container = next(c["name"] for c in logs["containers"] if c["type"] == "container")
@@ -228,7 +261,7 @@ def main() -> int:
         assert "output" not in detail and f"sample-{SUFFIX}" not in str(detail)
         return {"audit_id": entry["id"], "redaction_checked": True}
 
-    check("terminal command, audit identity and credential masking", terminal_audit_flow)
+    check("single-command pod.exec, audit identity and credential masking", terminal_audit_flow)
 
     def resource_flow():
         types = request("GET", "/api/k8s/resource-types")
@@ -245,12 +278,11 @@ def main() -> int:
                 f"  name: {TEST_CONFIGMAP}\n  namespace: {TEST_NAMESPACE}\n"
                 f"data:\n  regression: {value}\n"
             )
-            request("PUT", "/api/k8s/resource?" + detail_query, {"content": content})
+            saved = request("PUT", "/api/k8s/resource?" + detail_query, {"content": content})
+            assert saved["manifest"]["data"]["regression"] == value
         diff = request("POST", "/api/k8s/resource/diff?" + detail_query, {"content": content})
         assert "regression" in diff["diff"]
-        rolled = request("POST", "/api/k8s/resource/rollback?" + detail_query, {"version": None})
-        assert rolled["history"]
-        return {"types": len(types), "history": len(rolled["history"])}
+        return {"types": len(types), "history": verify_configmap_rollback(detail_query)}
 
     check("resource list, view, edit, diff and rollback", resource_flow)
 
@@ -261,9 +293,10 @@ def main() -> int:
     rule_id = None
     subscription_id = None
     shift_id = None
+    temporary_password = "Test9!" + secrets.token_urlsafe(18)
     try:
         user = request("POST", "/api/users", {
-            "username": f"regression-{SUFFIX}", "password": "Regression123!",
+            "username": f"regression-{SUFFIX}", "password": temporary_password,
             "display_name": "回归测试用户", "phone": "13800138000",
             "email": f"regression-{SUFFIX}@example.com", "role": "operator",
         })
@@ -279,14 +312,14 @@ def main() -> int:
         }, 401)
         assert "锁定 30 分钟" in third["detail"]
         locked = request_error("POST", "/api/auth/login", {
-            "username": user["username"], "password": "Regression123!",
+            "username": user["username"], "password": temporary_password,
         }, 423)
         assert "临时锁定" in locked["detail"]
         unlocked = request("POST", f"/api/users/{user_id}/unlock", {})
         assert unlocked["login_lock_state"] == "normal"
         assert unlocked["failed_login_attempts"] == 0
         relogin = request("POST", "/api/auth/login", {
-            "username": user["username"], "password": "Regression123!",
+            "username": user["username"], "password": temporary_password,
         })
         assert relogin["username"] == user["username"]
         check("login failure lockout and administrator unlock", lambda: {

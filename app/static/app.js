@@ -1042,7 +1042,7 @@
   var terminalFit = new FitAddon.FitAddon();
   var terminalEmulator = new Terminal({
     cursorBlink: true,
-    convertEol: true,
+    convertEol: false,
     fontFamily: '"Cascadia Mono", Consolas, "Courier New", monospace',
     fontSize: terminalFontSize,
     lineHeight: 1.25,
@@ -1090,13 +1090,6 @@
     if (!terminalModal.open) return;
     try {
       terminalFit.fit();
-      if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && terminalSession && terminalSession.ready) {
-        terminalSocket.send(JSON.stringify({
-          type: 'resize',
-          cols: terminalEmulator.cols,
-          rows: terminalEmulator.rows,
-        }));
-      }
     } catch (_) {
       // The terminal may be temporarily hidden while the dialog changes size.
     }
@@ -1152,6 +1145,7 @@
     var session = terminalSession;
     if (!session || !terminalModal.open || !terminalContainer.value || !token) return;
     if (terminalSocket) closeTerminalSocket('reconnecting');
+    terminalEmulator.reset();
     var generation = ++terminalGeneration;
     var socket = new WebSocket(session.wsUrl);
     terminalSocket = socket;
@@ -1259,20 +1253,6 @@
   terminalModal.addEventListener('click', function (event) {
     if (event.target === terminalModal) terminalModal.close();
   });
-  terminalEmulator.parser.registerOscHandler(777, function (data) {
-    if (!terminalSocket || terminalSocket.readyState !== WebSocket.OPEN || !terminalSession || !terminalSession.ready) return false;
-    var separator = data.indexOf(';');
-    if (separator < 0 || data.slice(0, separator) !== 'KubePilot') return false;
-    try {
-      var binary = atob(data.slice(separator + 1));
-      var bytes = Uint8Array.from(binary, function (character) { return character.charCodeAt(0); });
-      var command = new TextDecoder().decode(bytes);
-      terminalSocket.send(JSON.stringify({ type: 'command', command: command }));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  });
   terminalEmulator.onData(function (data) {
     if (terminalSocket && terminalSocket.readyState === WebSocket.OPEN && terminalSession && terminalSession.ready) {
       terminalSocket.send(JSON.stringify({ type: 'input', data: data }));
@@ -1285,26 +1265,21 @@
   });
   var terminalResizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(fitTerminalSoon) : null;
   if (terminalResizeObserver) terminalResizeObserver.observe(terminalConsole);
-  document.getElementById('pod-terminal-font-down').onclick = function () {
-    terminalFontSize = Math.max(10, terminalFontSize - 1);
+  function setTerminalFont(size) {
+    terminalFontSize = Math.min(30, Math.max(10, size));
     terminalEmulator.options.fontSize = terminalFontSize;
     fitTerminalSoon();
-  };
-  document.getElementById('pod-terminal-font-up').onclick = function () {
-    terminalFontSize = Math.min(30, terminalFontSize + 1);
-    terminalEmulator.options.fontSize = terminalFontSize;
-    fitTerminalSoon();
-  };
-  document.getElementById('pod-terminal-font-reset').onclick = function () {
-    terminalFontSize = 14;
-    terminalEmulator.options.fontSize = terminalFontSize;
-    fitTerminalSoon();
-  };
+    terminalEmulator.focus();
+  }
+  document.getElementById('pod-terminal-font-down').onclick = function () { setTerminalFont(terminalFontSize - 1); };
+  document.getElementById('pod-terminal-font-up').onclick = function () { setTerminalFont(terminalFontSize + 1); };
+  document.getElementById('pod-terminal-font-reset').onclick = function () { setTerminalFont(14); };
   terminalMaximize.onclick = function () {
     var expanded = terminalModal.classList.toggle('is-terminal-maximized');
     terminalMaximize.textContent = expanded ? '还原' : '最大化';
     terminalMaximize.setAttribute('aria-pressed', String(expanded));
     fitTerminalSoon();
+    terminalEmulator.focus();
   };
   document.getElementById('pod-terminal-clear').onclick = function () {
     terminalEmulator.clear();

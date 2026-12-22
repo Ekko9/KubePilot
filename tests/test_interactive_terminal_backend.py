@@ -1,3 +1,4 @@
+import base64
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 import functools
@@ -11,7 +12,29 @@ from kubernetes.stream.stream import _websocket_request
 
 from app import k8s as k8s_module
 from app.k8s import KubernetesService
-from app.main import _terminal_connection_call, _terminal_poll, record_pod_terminal_command
+from app.main import _TerminalAuditStream, _terminal_connection_call, _terminal_poll, record_pod_terminal_command
+
+
+def test_terminal_stream_separates_fragmented_audit_markers_from_vim_io():
+    command = "echo '中文 ping'"
+    marker = b"\x1b]777;KubePilot;" + base64.b64encode(command.encode()) + b"\x07"
+    before, after = b"\x1b[?1049h\x1b[H", b"\x1b[?1049l$ "
+    stream = before + marker + marker + after
+    for cut in range(len(stream) + 1):
+        parser = _TerminalAuditStream()
+        first, a = parser.feed(stream[:cut])
+        second, b = parser.feed(stream[cut:])
+        assert first + second == before + after
+        assert a + b == [command, command]
+        assert not parser.pending
+
+
+def test_terminal_stream_invalid_audit_marker_does_not_block_output():
+    parser = _TerminalAuditStream()
+    assert parser.feed(b"\x1b]777;KubePilot;bad!\x07$ ") == (b"$ ", [])
+    parser.feed(b"\x1b]777;KubePilot;" + b"a" * 12000)
+    assert not parser.pending
+    assert parser.feed(b"hello") == (b"hello", [])
 
 
 def _running_pod(*names: str):

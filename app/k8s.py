@@ -159,6 +159,41 @@ def pod_health_details(pod: Any) -> dict[str, Any]:
     }
 
 
+def _pod_terminal_shell() -> str:
+    # /bin/sh parses the launch command before Bash evaluates PROMPT_COMMAND.
+    # Quote the hook as a single argument so both passes preserve its escapes.
+    hook = r"""
+if [[ -z ${__kp_initialized:-} ]]; then
+    __kp_initialized=1
+    if ! declare -F _completion_loader >/dev/null; then
+        if [[ -r /etc/bash_completion ]]; then
+            . /etc/bash_completion
+        elif [[ -r /usr/share/bash-completion/bash_completion ]]; then
+            . /usr/share/bash-completion/bash_completion
+        fi
+    fi
+fi
+if command -v base64 >/dev/null 2>&1; then
+    __kp_entry=$(HISTTIMEFORMAT= builtin history 1)
+    if [[ $__kp_entry =~ ^[[:space:]]*([0-9]+)[*\ ]\ (.*)$ && ${BASH_REMATCH[1]} != ${__kp_last:-} ]]; then
+        __kp_last=${BASH_REMATCH[1]}
+        if __kp_encoded=$(printf %s "${BASH_REMATCH[2]:0:2000}" | command base64 2>/dev/null); then
+            printf '\033]777;KubePilot;%s\007' "${__kp_encoded//$'\n'/}"
+        fi
+        unset __kp_encoded
+    fi
+    unset __kp_entry
+fi
+"""
+    return (
+        "export TERM=xterm-256color; "
+        "export HISTFILE=/dev/null; "
+        "if command -v bash >/dev/null 2>&1; then "
+        f"export PROMPT_COMMAND={shlex.quote(hook)}; exec bash -i; "
+        "else unset PROMPT_COMMAND; exec sh -i; fi"
+    )
+
+
 class KubernetesService:
     def __init__(self) -> None:
         self._loaded = False
@@ -1102,16 +1137,7 @@ class KubernetesService:
         # here so an interactive terminal cannot interrupt concurrent API requests.
         api_client = client.ApiClient(configuration=self.api_client.configuration)
         core_api = client.CoreV1Api(api_client=api_client)
-        shell = (
-            "export TERM=xterm-256color; "
-            "export HISTFILE=/dev/null; "
-            "export PROMPT_COMMAND='if [ -r /etc/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /etc/bash_completion; "
-            "elif [ -r /usr/share/bash-completion/bash_completion ] && ! declare -F _completion_loader >/dev/null 2>&1; then . /usr/share/bash-completion/bash_completion; fi; "
-            "__kp_command=$(history -p '\"'\"'!!'\"'\"'); "
-            "printf \"\\033]777;KubePilot;%s\\007\" \"$(printf %s \"$__kp_command\" | base64 | tr -d '\\n')\"'; "
-            "if command -v bash >/dev/null 2>&1; then exec bash -i; "
-            "else unset PROMPT_COMMAND; exec sh -i; fi"
-        )
+        shell = _pod_terminal_shell()
         try:
             connection = stream(
                 core_api.connect_get_namespaced_pod_exec,

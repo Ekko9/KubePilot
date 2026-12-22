@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import difflib
 import hashlib
 import json
@@ -594,6 +596,47 @@ def record_pod_terminal_command(user: User, resource: str, container: str, comma
     return True
 
 
+class _TerminalAuditStream:
+    """Extract Bash audit markers from the exec stream, independent of the browser."""
+
+    _prefix = b"\x1b]777;KubePilot;"
+    _max_encoded = 11000  # 2000 UTF-8 characters, base64 encoded
+
+    def __init__(self):
+        self.pending = b""
+
+    def feed(self, data: bytes) -> tuple[bytes, list[str]]:
+        data = self.pending + data
+        self.pending = b""
+        output = bytearray()
+        commands = []
+        while data:
+            before, marker, tail = data.partition(self._prefix)
+            if not marker:
+                # A control sequence can span Kubernetes WebSocket frames.
+                start = data.rfind(b"\x1b", -len(self._prefix))
+                if start >= 0 and self._prefix.startswith(data[start:]):
+                    self.pending = data[start:]
+                    data = data[:start]
+                output.extend(data)
+                break
+            output.extend(before)
+            encoded, end, data = tail.partition(b"\x07")
+            if not end and len(encoded) <= self._max_encoded and re.fullmatch(rb"[A-Za-z0-9+/=]*", encoded):
+                self.pending = marker + encoded
+                break
+            if not end or len(encoded) > self._max_encoded:
+                output.extend(marker + encoded + end)
+                continue
+            try:
+                command = base64.b64decode(encoded, validate=True).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError):
+                continue
+            if command.strip() and "\x00" not in command:
+                commands.append(command)
+        return bytes(output), commands
+
+
 def _terminal_connection_call(lock: threading.RLock, connection: Any, method: str, *args: Any) -> Any:
     """Invoke one WSClient operation while holding the session's I/O lock.
 
@@ -662,6 +705,7 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
     connection = None
     api_client = None
     terminal_lock = threading.RLock()
+    audit_stream = _TerminalAuditStream()
     user = None
     target = f"{namespace}/{name}"
     started_at = datetime.now(timezone.utc)
@@ -675,8 +719,8 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
             raise WebSocketException(code=1008, reason="缺少终端连接请求")
         raw_token = handshake.get("token", "")
         container = handshake.get("container", "")
-        cols = _terminal_dimension(handshake.get("cols"), 20, 300, 100)
-        rows = _terminal_dimension(handshake.get("rows"), 5, 100, 30)
+        cols = _terminal_dimension(handshake.get("cols"), 2, 1000, 100)
+        rows = _terminal_dimension(handshake.get("rows"), 1, 500, 30)
         if not isinstance(raw_token, str) or not raw_token or len(raw_token) > 4096:
             raise WebSocketException(code=1008, reason="登录已失效")
         try:
@@ -737,8 +781,8 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
                         event["data"].encode("utf-8"),
                     )
                 elif event.get("type") == "resize":
-                    width = _terminal_dimension(event.get("cols"), 20, 300, cols)
-                    height = _terminal_dimension(event.get("rows"), 5, 100, rows)
+                    width = _terminal_dimension(event.get("cols"), 2, 1000, cols)
+                    height = _terminal_dimension(event.get("rows"), 1, 500, rows)
                     cols, rows = width, height
                     await asyncio.to_thread(
                         _terminal_connection_call,
@@ -748,8 +792,6 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
                         4,
                         json.dumps({"Width": cols, "Height": rows}).encode("utf-8"),
                     )
-                elif event.get("type") == "command" and isinstance(event.get("command"), str):
-                    record_pod_terminal_command(user, target, container, event["command"])
 
             try:
                 output, error, is_open = await asyncio.to_thread(
@@ -757,7 +799,11 @@ async def pod_terminal(websocket: WebSocket, namespace: str, name: str):
                 )
                 if output:
                     output_bytes = output.encode("utf-8") if isinstance(output, str) else (output or b"")
-                    await websocket.send_bytes(output_bytes)
+                    display, commands = audit_stream.feed(output_bytes)
+                    for command in commands:
+                        await asyncio.to_thread(record_pod_terminal_command, user, target, container, command)
+                    if display:
+                        await websocket.send_bytes(display)
                 terminal_success, terminal_failed = _terminal_status(error)
                 if terminal_success:
                     finish_reason = "shell_exited"
