@@ -7,5 +7,7 @@ __pycache__/
 .ui-test/
 artifacts/
 dist/
+images/
+offline-bundle/
 test-results/
 

@@ -10,6 +10,8 @@ __pycache__
 *.tar
 *.tar.gz
 chart
+images
+offline-bundle
 tests
 .env
 values-private.yaml

@@ -8,6 +8,9 @@ image:
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
+# Optional credentials used only for platform/monitor image pulls.
+# The installer stores real values exclusively in values-private.yaml.
+imageCredentials: {}
 
 serviceAccount:
   create: true

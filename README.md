@@ -16,7 +16,10 @@ devops/
 ├── chart/devops-platform/       # Helm Chart 源码
 ├── dist/                        # 本地离线交付物（不提交 Git）
 │   ├── kubepilot-devops-v1.0.0.tar.gz
-│   └── devops-platform-1.0.0.tgz
+│   ├── devops-platform-1.0.0.tgz
+│   └── kubepilot-devops-v1.0.0-offline-linux-amd64.tar.gz
+├── deploy.sh                    # 新环境一键部署入口
+├── images/                      # 离线包内的3类镜像及校验清单（不提交 Git）
 ├── docs/FUNCTIONS.md            # 详细功能说明
 ├── scripts/                     # 配置生成、安装、导入镜像等脚本
 ├── sql/init.sql                 # MySQL 5.7.22+/8.0 初始化结构
@@ -31,27 +34,29 @@ devops/
 
 ## 1.1 新手一键部署
 
-如果你不熟悉 Kubernetes、Helm 或 YAML，推荐使用交互式向导。它会检查集群连接，询问数据库和管理员信息，自动生成随机密钥，检查 Chart 并完成安装或升级：
+新环境推荐使用完整离线包。将 `kubepilot-devops-v1.0.0-offline-linux-amd64.tar.gz` 复制到能管理目标集群的 Linux 管理机，放置目录可以自行选择。解压后只需运行一个部署命令：
 
 ```bash
-export PROJECT_DIR=/path/to/kubepilot
-cd "$PROJECT_DIR"
-chmod +x scripts/quick-install.sh
-bash scripts/quick-install.sh
+tar -xzf kubepilot-devops-v1.0.0-offline-linux-amd64.tar.gz
+cd kubepilot-devops-v1.0.0
+bash deploy.sh --offline
 ```
 
-需要重新生成配置时使用 `./scripts/quick-install.sh --force-config`；已有配置默认只复用，不会覆盖。
+向导会校验镜像包、识别集群的全部节点和容器运行时，通过 SSH 导入镜像，再创建 namespace、Secret、平台 Deployment 和节点监控 DaemonSet，等待就绪后显示访问地址。仅适用于新环境首次安装；发现已有同名 Release 或平台 ClusterRole 时停止，避免修改已有安装。已有私密配置可以复用，不会重新生成密钥。
 
 按提示填写即可：
 
 1. 数据库地址、端口、用户名、数据库名和密码。
 2. 管理员邮箱及初始密码。密码至少 8 位，必须包含大写字母、小写字母、数字和特殊字符；直接回车可自动生成。
-3. 平台镜像地址和标签。在线集群直接使用默认值；私有 Harbor 按实际地址修改。
-4. 如果集群不能匿名拉取 Harbor 镜像，选择创建拉取 Secret，并填写 Harbor 账号。
+3. 确认目标集群和节点清单，输入 `yes` 开始部署。离线模式无需填写镜像仓库或 Registry Secret。
 
-部署完成后脚本会显示 Pod 状态和访问地址。默认访问地址为 `http://<任一节点IP>:30088`。以后再次执行脚本会复用已有的 `values-private.yaml` 并执行升级，不会覆盖数据库密码、加密密钥或管理员密码。
+部署完成后默认访问 `http://<任一可达节点IP>:30088`。初始用户名和密码保存在生成的 `values-private.yaml` 的 `security` 字段中；文件使用 JSON 格式保存，Helm 可直接将其作为 YAML 读取。向导本身只使用 Python 标准库，无需 pip、npm 或公网。
 
-脚本只负责平台部署，不会安装或替换 `kubectl`、Helm、Docker，也不会自动创建 MySQL 数据库账号。首次部署前请确认 `kubectl get nodes` 正常，数据库已创建且平台 Pod 能访问数据库。
+先准备好 Kubernetes、`kubectl`、Helm 3、Python 3.6+、外部 MySQL，以及管理机到全部节点的 SSH 免密登录。需事先通过 SSH 确认每台节点的主机指纹；默认使用 root、22 端口。节点需要 Bash、gzip，以及其 Kubelet 实际使用的 `ctr` 或 Docker CLI。脚本不会安装或替换这些工具，也不会创建 MySQL 账号。MySQL 账号需具备建库/建表权限，或请 DBA 按第4节提前准备数据库和账号。
+
+离线包包含平台及监控共用的 `kubepilot-devops:v1.0.0`、`alpine/git:2.49.1` 和 `gcr.io/kaniko-project/executor:v1.24.0-debug`，适用于 Linux amd64 节点。数据库、K8S 基础设施及业务项目使用的 Node/JDK/Maven 等编译镜像和依赖不在包内。详细步骤和参数见 [新环境离线部署](docs/OFFLINE_INSTALL.md)。
+
+若使用已有私有仓库，可运行 `bash deploy.sh --online`，按提示填写实际镜像地址和可选仓库账号密码；Chart 自动创建并关联镜像拉取 Secret。示例镜像地址不能直接使用。
 
 ## 2. 系统架构
 
@@ -72,6 +77,7 @@ bash scripts/quick-install.sh
 - Kubernetes 1.24 或更高版本。
 - `kubectl` 已配置并能访问目标集群。
 - Helm 3 已安装；本项目不会安装或替换 Helm。
+- 一键向导使用 Python 3.6+ 标准库；不需要在管理机安装平台的 requirements.txt。
 - MySQL 5.7.22+ 或 8.0，平台 Pod 到数据库地址和端口网络可达。初始化 SQL 使用两者通用的 `utf8mb4_unicode_ci` 排序规则。
 - 构建镜像时，构建 Pod 能访问 Git、基础镜像仓库和目标私有镜像仓库。
 - 在线部署需要集群能拉取你自己的私有仓库镜像（例如 `registry.example.com/team/kubepilot-devops:v1.0.0`），或提前创建私有仓库 Secret。
@@ -108,7 +114,7 @@ export PROJECT_DIR=/path/to/kubepilot
 cd "$PROJECT_DIR"
 export DB_PASSWORD='<数据库密码>'
 export ADMIN_PASSWORD='<初始管理员密码>'   # 省略时自动生成
-./scripts/generate-values.sh
+bash scripts/generate-values.sh
 chmod 600 values-private.yaml
 ```
 
@@ -170,7 +176,7 @@ cd "$PROJECT_DIR"
 NAMESPACE=devops-platform \
 RELEASE=devops-platform \
 VALUES_FILE="$PWD/values-private.yaml" \
-./scripts/install.sh
+bash scripts/install.sh
 ```
 
 也可使用打包 Chart：
@@ -191,19 +197,21 @@ kubectl -n devops-platform logs deployment/devops-platform --tail=200
 
 ## 7. 离线镜像部署
 
-离线镜像位于 `dist/kubepilot-devops-v1.0.0.tar.gz`。复制到所有可能运行平台 Pod 和监控 DaemonSet 的 Kubernetes 节点，然后执行：
+推荐直接使用第1.1节的完整离线包，在管理机执行以下命令，自动把全部3类镜像导入每个节点：
 
 ```bash
-./scripts/import-image.sh ./dist/kubepilot-devops-v1.0.0.tar.gz
+bash deploy.sh --offline
 ```
 
-脚本按 nerdctl、ctr、Docker 的顺序自动选择可用运行时，并将 containerd 镜像导入 `k8s.io` namespace。也可以手工执行：
+如果需要手动导入，`scripts/import-image.sh` 支持 containerd 和 Docker。containerd 导入至 `k8s.io` namespace。示例：
 
 ```bash
-gzip -dc kubepilot-devops-v1.0.0.tar.gz | ctr -n k8s.io images import -
+bash scripts/import-image.sh images/platform.tar.gz --runtime containerd --image kubepilot-devops:v1.0.0
+bash scripts/import-image.sh images/git.tar.gz --runtime containerd --image alpine/git:2.49.1
+bash scripts/import-image.sh images/kaniko.tar.gz --runtime containerd --image gcr.io/kaniko-project/executor:v1.24.0-debug
 ```
 
-离线 values 建议使用 `IfNotPresent`。导入后的镜像名称必须与 `image.repository:image.tag` 完全一致。
+默认 containerd socket 为 `/run/containerd/containerd.sock`；也支持检测 K3s、MicroK8s 的 socket。发现多个 socket 时须用 `--address` 指定 Kubelet 实际使用的路径。离线向导根据 Kubernetes 节点信息选择运行时，并对每个镜像执行校验。它固定使用 `IfNotPresent` 和空 `image.digest`，不依赖公网仓库；平台和节点监控共用同一平台镜像。手工导入后也应保证镜像名称与 Chart 中的一致。
 
 ## 8. 服务访问与 Ingress
 

@@ -280,6 +280,10 @@ Pod、Deployment、StatefulSet、DaemonSet、Service、Ingress、ConfigMap、Sec
 
 ## 11. 推荐流程
 
+### 新环境部署
+
+使用完整离线包，在管理机解压后运行 `bash deploy.sh --offline`。向导校验三类镜像并通过 SSH 导入全部节点，填写外部 MySQL 和管理员信息后执行 Helm 首次安装，等待平台与监控组件就绪。平台和监控共用同一镜像，拉取策略为 `IfNotPresent`。管理机只需 Python 标准库，无需联网安装依赖。重复执行不会覆盖已有 Release 或私密密钥。条件、参数与排错见[新环境离线部署](OFFLINE_INSTALL.md)。
+
 ### 新应用上线
 
 1. 创建人员和必要凭据。
